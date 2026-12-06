@@ -107,3 +107,102 @@ def test_positional_query_cli_path_unchanged(monkeypatch: pytest.MonkeyPatch, ca
 
     assert calls["args"] and calls["args"][0] == "hello"
     pj.assert_called_once()  # --json 路径走 _print_json_output
+
+
+# ── 扩展: ingest / schema / query (BOS 四 URI 全覆盖) ────────────────────────
+
+
+def test_ingest_without_path_returns_structured_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    """envelope 缺 path → 结构化错误 (不误扫 cwd, 不抛异常)。"""
+    monkeypatch.setattr(sys, "argv", ["kos", "ingest", "--agora-stdin"])
+    _feed_envelope(monkeypatch, {"args": [], "kwargs": {}})
+    dispatched: list = []
+    monkeypatch.setattr(
+        "kos.commands.ingest.ingest_command",
+        lambda args: dispatched.append(args) or {"ok": True},
+    )
+
+    cli_main.main()
+
+    out = capsys.readouterr().out.strip()
+    payload = json.loads(out)
+    assert payload["ok"] is False
+    assert "path" in payload["error"]
+    assert dispatched == []  # 未派发
+
+
+def test_ingest_with_path_dispatches_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """envelope {path, dry_run} → SimpleNamespace 派发给 ingest_command。"""
+    import types
+
+    monkeypatch.setattr(sys, "argv", ["kos", "ingest", "--agora-stdin"])
+    _feed_envelope(
+        monkeypatch,
+        {"args": [], "kwargs": {"path": "/tmp/scan-me", "dry_run": True}},
+    )
+    seen: dict = {}
+    monkeypatch.setattr(
+        "kos.commands.ingest.ingest_command",
+        lambda args: seen.update(
+            path=args.path, dry_run=args.dry_run, is_ns=isinstance(args, types.SimpleNamespace)
+        )
+        or {"ok": True},
+    )
+
+    cli_main.main()
+
+    assert seen["path"] == "/tmp/scan-me"
+    assert seen["dry_run"] is True
+    assert seen["is_ns"] is True
+
+
+def test_import_schema_without_file_returns_structured_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["kos", "schema", "--agora-stdin"])
+    _feed_envelope(monkeypatch, {"args": [], "kwargs": {}})
+    dispatched: list = []
+    monkeypatch.setattr(
+        "kos.commands.ingest.import_schema_command",
+        lambda args: dispatched.append(args) or 0,
+    )
+
+    cli_main.main()
+
+    payload = json.loads(capsys.readouterr().out.strip())
+    assert payload["ok"] is False
+    assert "schema_file" in payload["error"]
+    assert dispatched == []
+
+
+def test_query_alias_dispatches_cmd_search(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """bos://memory/kos/query → query 子命令 (search 别名) → cmd_search。"""
+    monkeypatch.setattr(sys, "argv", ["kos", "query", "--agora-stdin"])
+    _feed_envelope(monkeypatch, {"args": [], "kwargs": {"query": "信息化", "limit": 2}})
+    calls: dict = {}
+    fake = {"query": "信息化", "results": [{"title": "hit"}]}
+    with mock.patch.object(cli_main, "cmd_search", side_effect=lambda **kw: (calls.update(kw=kw), fake)[1]):
+        cli_main.main()
+
+    out = capsys.readouterr().out.strip()
+    assert json.loads(out) == fake
+    assert calls["kw"] == {"query": "信息化", "limit": 2}
+
+
+def test_cli_ingest_without_path_degrades_gracefully(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """非 agora CLI 路径: 缺 path → 优雅结构化降级 (原 argparse 硬错改守卫)。"""
+    monkeypatch.setattr(sys, "argv", ["kos", "ingest"])
+    monkeypatch.setattr(
+        "kos.commands.ingest.ingest_command",
+        lambda args: pytest.fail("不应派发"),
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_main.main()
+
+    assert excinfo.value.code == 1
+    assert "kos ingest" in capsys.readouterr().out
