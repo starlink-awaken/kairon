@@ -136,13 +136,48 @@ class TestAlertService(unittest.TestCase):
         service.close()
 
     def test_check_orphan_entities(self):
+        """受控库双分支: ≤阈值无告警; >阈值告警且计数正确 (值渲染路径曾 NameError)。"""
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+
         from kos.maintenance.alerts import AlertService
 
-        service = AlertService()
-        result = service._check_orphan_entities(AlertService.CHECKS["orphan_entities"])
-        # Should return None if no orphans
-        self.assertIsNone(result)
-        service.close()
+        with tempfile.TemporaryDirectory() as td:
+            db_path = str(Path(td) / "alert-orphan-test.sqlite")
+            conn = sqlite3.connect(db_path)
+            conn.executescript(
+                """
+                CREATE TABLE kos_entities (entity_id TEXT PRIMARY KEY, label TEXT);
+                CREATE TABLE kos_entity_docs (entity_id TEXT, doc_id TEXT);
+                """
+            )
+            # 阈下: 2 个孤立实体 + 1 个有文档关联的实体
+            for i in range(2):
+                conn.execute("INSERT INTO kos_entities VALUES (?, ?)", (f"P:orphan{i}", f"orphan{i}"))
+            conn.execute("INSERT INTO kos_entities VALUES ('P:linked', 'linked')")
+            conn.execute("INSERT INTO kos_entity_docs VALUES ('P:linked', 'doc-1')")
+            conn.commit()
+            conn.close()
+
+            config = dict(AlertService.CHECKS["orphan_entities"])
+            service = AlertService(db_path=db_path)
+            self.assertIsNone(service._check_orphan_entities(config))
+            service.close()
+
+            # 超阈: 补至 60 个孤立实体 → 告警触发, 计数与消息渲染正确
+            conn = sqlite3.connect(db_path)
+            for i in range(2, 60):
+                conn.execute("INSERT INTO kos_entities VALUES (?, ?)", (f"P:orphan{i}", f"orphan{i}"))
+            conn.commit()
+            conn.close()
+
+            service = AlertService(db_path=db_path)
+            alert = service._check_orphan_entities(config)
+            self.assertIsNotNone(alert)
+            self.assertEqual(alert["value"], 60)
+            self.assertIn("60 entities without document links", alert["message"])
+            service.close()
 
     def test_check_all(self):
         from kos.maintenance.alerts import AlertService
