@@ -571,7 +571,7 @@ def main() -> None:
     # search
     p_search = sub.add_parser("search", help="Cross-domain full-text search")
     p_search.add_argument("--json", action="store_true", help="JSON 格式输出")
-    p_search.add_argument("query", help="Search query")
+    p_search.add_argument("query", nargs="?", default=None, help="Search query (在 agora stdin 模式下由 envelope kwargs 提供)")
     p_search.add_argument("--domains", help="Comma-separated domain filter (e.g. gongwen,obsidian)")
     p_search.add_argument("--zone", help="Single zone filter")
     p_search.add_argument("--kind", help="Filter by document kind (note, reference, index, etc.)")
@@ -730,7 +730,28 @@ def main() -> None:
     p_list.add_argument("--pipeline-input", help=argparse.SUPPRESS)
     p_list.add_argument("--pipeline-output", help=argparse.SUPPRESS)
 
+    # PITFALL-GAT-018 姊妹: agora stdio house-envelope 模式 —
+    # resolver 往 stdin 写 {"args":[],"kwargs":{...}}, 不传 argv;
+    # 本模式直派对应子命令函数, stdout 只输出裸 JSON result。
+    # (覆盖 search; ingest/schema/query 同机制扩展见 PR 描述)
+    agora_stdin_mode = "--agora-stdin" in sys.argv[1:]
+    envelope_kwargs: dict = {}
+    if agora_stdin_mode:
+        sys.argv = [sys.argv[0]] + [a for a in sys.argv[1:] if a != "--agora-stdin"]
+        raw = sys.stdin.read() or "{}"
+        envelope = json.loads(raw)
+        envelope_kwargs = dict(envelope.get("kwargs") or {})
+
     args = parser.parse_args()
+
+    if agora_stdin_mode:
+        handler = {"search": cmd_search}.get(args.command)
+        if handler is None:
+            print(json.dumps({"error": f"agora-stdin: subcommand '{args.command}' has no envelope handler"}))
+            return
+        result = handler(**envelope_kwargs)
+        print(json.dumps(result, ensure_ascii=False))
+        return
 
     json_output = bool(getattr(args, "json", False))
 
