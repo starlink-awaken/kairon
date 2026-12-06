@@ -286,7 +286,7 @@ def _tokenize_search_query(query: str) -> str:
 
 
 def cmd_search(  # type: ignore[no-untyped-def]
-    query,
+    query=None,
     domains=None,
     limit=10,
     include_templates=False,
@@ -701,7 +701,7 @@ def main() -> None:
     p_rebuild = sub.add_parser("rebuild-fts", help="Rebuild full-text index from stored documents (unified CJK tokenization)")
     p_rebuild.add_argument("--dry-run", action="store_true", help="Only report counts")
     p_ingest = sub.add_parser("ingest", help="Scan a directory and index Markdown/JSON/TXT files")
-    p_ingest.add_argument("path", help="Directory to scan")
+    p_ingest.add_argument("path", nargs="?", default=None, help="Directory to scan (agora stdin 模式下由 envelope kwargs 提供)")
     p_ingest.add_argument("--dry-run", action="store_true", help="Scan only; do not write to storage")
     p_ingest.add_argument("--verbose", action="store_true", help="Print per-file progress")
     p_ingest.add_argument("--schema", help="Eidos Schema 类型 (KnowledgeCard/Fact/OntologyNode)")
@@ -709,9 +709,35 @@ def main() -> None:
     p_ingest.add_argument("--pipeline-output", help=argparse.SUPPRESS)
 
     p_schema = sub.add_parser("import-schema", help="导入 Eidos Schema")
-    p_schema.add_argument("schema_file", help="Eidos Schema JSON 文件")
+    p_schema.add_argument("schema_file", nargs="?", default=None, help="Eidos Schema JSON 文件 (agora stdin 模式下由 envelope kwargs 提供)")
+
+    # schema — import-schema 的 BOS 别名 (bos://memory/kos/schema 契约)
+    p_schema_alias = sub.add_parser("schema", help="import-schema 的别名 (BOS 契约 bos://memory/kos/schema)")
+    p_schema_alias.add_argument("schema_file", nargs="?", default=None, help="Eidos Schema JSON 文件")
+    p_schema_alias.add_argument("--pipeline-input", help=argparse.SUPPRESS)
+    p_schema_alias.add_argument("--pipeline-output", help=argparse.SUPPRESS)
 
     # onto (pass-through to kos-ontology.py)
+    # query — search 的 BOS 别名 (bos://memory/kos/query 契约; PITFALL-GAT-018 姊妹:
+    # 该 URI 声明的子命令此前不存在, argparse invalid choice ⇒ exit 2)
+    p_query = sub.add_parser("query", help="search 的别名 (BOS 契约 bos://memory/kos/query)")
+    p_query.add_argument("query", nargs="?", default=None, help="Search query")
+    p_query.add_argument("--domains", help="Comma-separated domain filter")
+    p_query.add_argument("--zone", help="Single zone filter")
+    p_query.add_argument("--kind", help="Filter by document kind")
+    p_query.add_argument("--status", help="Filter by document status")
+    p_query.add_argument("--meta-type", help=f"按 MetaType 过滤 ({FILTERABLE_META_TYPES_HELP})")
+    p_query.add_argument("--limit", type=int, default=10, help="Max results (default: 10)")
+    p_query.add_argument("--templates", action="store_true", help="Include template/reference documents")
+    p_query.add_argument("--semantic", action="store_true", help="Hybrid semantic search (LanceDB + FTS5)")
+    p_query.add_argument(
+        "--mode",
+        choices=["keyword", "semantic", "graph", "hybrid"],
+        default=None,
+        help="Search mode: keyword/semantic/graph/hybrid",
+    )
+    p_query.add_argument("--json", action="store_true", help="JSON 格式输出")
+
     p_onto = sub.add_parser("onto", help="Ontology: extract, card, path, graph, list, rebuild")
     p_onto_sub = p_onto.add_subparsers(dest="onto_cmd")
     p_onto_sub.add_parser("extract", help="Extract entities from source files")
@@ -745,11 +771,47 @@ def main() -> None:
     args = parser.parse_args()
 
     if agora_stdin_mode:
-        handler = {"search": cmd_search}.get(args.command)
-        if handler is None:
-            print(json.dumps({"error": f"agora-stdin: subcommand '{args.command}' has no envelope handler"}))
+        import types
+
+        sub = args.command
+        result: Any = None
+        if sub in ("search", "query"):
+            result = cmd_search(**envelope_kwargs)
+        elif sub == "ingest":
+            from kos.commands.ingest import ingest_command
+
+            if not envelope_kwargs.get("path"):
+                result = {"ok": False, "error": "agora-stdin: ingest 需要 envelope kwargs 提供 path (避免误扫 cwd)"}
+            else:
+                ns_kwargs = {
+                    "path": None,
+                    "dry_run": False,
+                    "verbose": False,
+                    "schema": None,
+                    "pipeline_input": None,
+                    "pipeline_output": None,
+                }
+                ns_kwargs.update(envelope_kwargs)
+                ns = types.SimpleNamespace(**ns_kwargs)
+                result = ingest_command(ns)
+        elif sub in ("schema", "import-schema"):
+            from kos.commands.ingest import import_schema_command
+
+            if not envelope_kwargs.get("schema_file"):
+                result = {"ok": False, "error": "agora-stdin: import-schema 需要 envelope kwargs 提供 schema_file"}
+            else:
+                ns_kwargs = {
+                    "schema_file": None,
+                    "pipeline_input": None,
+                    "pipeline_output": None,
+                }
+                ns_kwargs.update(envelope_kwargs)
+                ns = types.SimpleNamespace(**ns_kwargs)
+                rc = import_schema_command(ns)
+                result = {"ok": rc in (None, 0), "rc": rc}
+        else:
+            print(json.dumps({"error": f"agora-stdin: subcommand '{sub}' has no envelope handler"}))
             return
-        result = handler(**envelope_kwargs)
         print(json.dumps(result, ensure_ascii=False))
         return
 
@@ -771,7 +833,7 @@ def main() -> None:
         if fmt == "table":
             _format_status_table(result)
             return
-    elif args.command == "search":
+    elif args.command in ("search", "query"):
         if getattr(args, "web", False):
             result = cmd_search_web(args.query, limit=getattr(args, "limit", 10))
             if result.get("error"):
@@ -863,14 +925,23 @@ def main() -> None:
     elif args.command == "ingest":
         from kos.commands.ingest import ingest_command  # type: ignore[import-not-found]
 
-        result = ingest_command(args)
+        if not getattr(args, "path", None):
+            print("错误: 请指定要扫描的目录. 例如: kos ingest <dir>")
+            result = {"ok": False, "error": "missing required argument: path"}
+        else:
+            result = ingest_command(args)
         if not result.get("ok", True):
             sys.exit(1)
         return
-    elif args.command == "import-schema":
+    elif args.command in ("schema", "import-schema"):
         from kos.commands.ingest import import_schema_command
 
-        rc = import_schema_command(args)
+        if not getattr(args, "schema_file", None):
+            print("错误: 请指定 Eidos Schema JSON 文件. 例如: kos import-schema <file>")
+            result = None
+            rc = 1
+        else:
+            rc = import_schema_command(args)
         if rc not in (None, 0):
             sys.exit(rc)
         return
