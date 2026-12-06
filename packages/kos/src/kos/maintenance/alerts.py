@@ -216,7 +216,7 @@ class AlertService:
             return {
                 "check": "orphan_entities",
                 "severity": config["severity"],
-                "message": f"{orphan} entities without document links",  # type: ignore[reportUndefinedVariable]
+                "message": f"{orphans} entities without document links",
                 "value": orphans,
                 "threshold": config["threshold"],
             }
