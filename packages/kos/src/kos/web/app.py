@@ -49,7 +49,17 @@ app = FastAPI(title="KOS Dashboard", version="2.0")
 
 
 @app.get("/api/v1/search")
-async def api_search(q: str = Query(...), mode: str = "hybrid", limit: int = 10):
+async def api_search(
+    q: str | None = Query(None),
+    query: str | None = Query(None, alias="query"),
+    mode: str = "hybrid",
+    limit: int = 10,
+):
+    q = q or query
+    if not q:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=422, detail="q or query is required")
     """Search knowledge base. Used by cockpit proxy and other integrations."""
     try:
         from kos.hybrid_search import HybridSearchEngine
