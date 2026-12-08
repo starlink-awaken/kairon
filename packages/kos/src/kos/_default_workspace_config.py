@@ -16,13 +16,19 @@ def _resolve_placeholders(val: Any) -> Any:
     elif isinstance(val, list):
         return [_resolve_placeholders(v) for v in val]
     elif isinstance(val, str):
-        # Dynamic search for main Workspace root (must contain .omo/_truth or project-registry)
-        workspace_root = "~/Workspace"
-        p = Path(__file__).resolve()
-        for parent in p.parents:
-            if (parent / "docs/project-registry.yaml").is_file():
-                workspace_root = str(parent)
-                break
+        kos_home = os.environ.get("KOS_HOME")
+        if kos_home:
+            # D2 fail-open 整改: KOS_HOME 隔离模式下 ${KOS_WORKSPACE} 必须落在
+            # 隔离根内, 不回退真实 ~/Workspace (INCIDENT-20261208 同线整改)。
+            workspace_root = str(Path(kos_home) / "workspace")
+        else:
+            # Dynamic search for main Workspace root (must contain .omo/_truth or project-registry)
+            workspace_root = "~/Workspace"
+            p = Path(__file__).resolve()
+            for parent in p.parents:
+                if (parent / "docs/project-registry.yaml").is_file():
+                    workspace_root = str(parent)
+                    break
         l4_root = os.environ.get("KOS_L4_ROOT", str(Path.home() / "Documents"))
         home_root = os.environ.get("KOS_HOME_ROOT", str(Path.home()))
 

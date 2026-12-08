@@ -701,12 +701,21 @@ def main() -> None:
     p_rebuild = sub.add_parser("rebuild-fts", help="Rebuild full-text index from stored documents (unified CJK tokenization)")
     p_rebuild.add_argument("--dry-run", action="store_true", help="Only report counts")
     p_ingest = sub.add_parser("ingest", help="Scan a directory and index Markdown/JSON/TXT files")
-    p_ingest.add_argument("path", nargs="?", default=None, help="Directory to scan (agora stdin 模式下由 envelope kwargs 提供)")
+    p_ingest.add_argument("path", nargs="?", default=None, help="Directory to scan (agora stdin 模式下由 envelope kwargs 提供; --files 模式下可省略)")
     p_ingest.add_argument("--dry-run", action="store_true", help="Scan only; do not write to storage")
     p_ingest.add_argument("--verbose", action="store_true", help="Print per-file progress")
     p_ingest.add_argument("--schema", help="Eidos Schema 类型 (KnowledgeCard/Fact/OntologyNode)")
+    p_ingest.add_argument("--zone", help="显式目标 zone (缺省写入 default zone, 绕过启发式)")
+    p_ingest.add_argument("--files", nargs="+", metavar="FILE", help="仅摄入这些白名单文件 (source=绝对路径, 供 withdraw 反查)")
     p_ingest.add_argument("--pipeline-input", help=argparse.SUPPRESS)
     p_ingest.add_argument("--pipeline-output", help=argparse.SUPPRESS)
+
+    # withdraw — 按来源撤回
+    p_withdraw = sub.add_parser("withdraw", help="按来源撤回文档 (--source/--files/--zone)")
+    p_withdraw.add_argument("--source", help="按 documents.source 精确撤回 (独占模式)")
+    p_withdraw.add_argument("--files", nargs="+", metavar="FILE", help="按文件路径撤回 (匹配 source=绝对路径 或 canonical_path 变体)")
+    p_withdraw.add_argument("--zone", help="按 zone 撤回该域全部文档 (与 --files 联用可收窄 canonical 匹配)")
+    p_withdraw.add_argument("--dry-run", action="store_true", help="Only report matched rows; do not delete")
 
     p_schema = sub.add_parser("import-schema", help="导入 Eidos Schema")
     p_schema.add_argument("schema_file", nargs="?", default=None, help="Eidos Schema JSON 文件 (agora stdin 模式下由 envelope kwargs 提供)")
@@ -925,11 +934,21 @@ def main() -> None:
     elif args.command == "ingest":
         from kos.commands.ingest import ingest_command  # type: ignore[import-not-found]
 
-        if not getattr(args, "path", None):
-            print("错误: 请指定要扫描的目录. 例如: kos ingest <dir>")
+        if not getattr(args, "path", None) and not getattr(args, "files", None):
+            print("错误: 请指定要扫描的目录. 例如: kos ingest <dir> (或 --files <f1> <f2> ...)")
             result = {"ok": False, "error": "missing required argument: path"}
         else:
             result = ingest_command(args)
+        if not result.get("ok", True):
+            sys.exit(1)
+        return
+    elif args.command == "withdraw":
+        import json as _json
+
+        from kos.commands.withdraw import withdraw_command  # type: ignore[import-not-found]
+
+        result = withdraw_command(args)
+        print(_json.dumps(result, ensure_ascii=False))
         if not result.get("ok", True):
             sys.exit(1)
         return
