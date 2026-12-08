@@ -1,0 +1,25 @@
+(version 1)
+;; kos-write-isolate.sb — Layer A (seatbelt / sandbox-exec) write-isolation profile
+;; Purpose: any process run under this profile may ONLY write to the isolated
+;; roots (/tmp incl. the kairon worktree + mktemp roots, /var/folders for pytest
+;; tmp_path factories) and harmless devices. The real home tree
+;; (/Users/xiamingxing, incl. production ~/.kos) is hard-denied at the OS level.
+;; Network: outbound denied except loopback ("localhost" resolves to 127.0.0.1;
+;; this seatbelt build rejects literal IPs in remote filters — verified
+;; empirically, see evidence/probe-A-only.log).
+;;
+;; Writes anywhere else (Library, /Users/Shared, /etc, ...) are denied too —
+;; the (allow file-write*) list below is the exhaustive allowlist.
+(allow default)
+
+;; --- writes: deny-by-default, explicit allowlist ---
+(deny file-write*)
+(allow file-write*
+    (subpath "/private/tmp")
+    (subpath "/private/var/folders")
+    (literal "/dev/null")
+    (literal "/dev/dtracehelper"))
+
+;; --- network: loopback only ---
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))

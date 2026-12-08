@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 src_dir = SCRIPT_DIR / "src"
 
@@ -82,13 +84,25 @@ class TestRelatedSearches:
 
 
 class TestSearchHistory:
-    """Test search history feature."""
+    """Test search history feature.
+
+    整改 (INCIDENT-20261208-search-history): history 写入必须遵循 KOS_HOME
+    隔离 —— 类级 autouse fixture 强制 KOS_HOME 指向 pytest 临时目录, 并断言
+    写入只落在隔离根内, 绝不触达真实 ~/.kos。
+    """
+
+    @pytest.fixture(autouse=True)
+    def _isolated_kos_home(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("KOS_HOME", str(tmp_path))
+        self.kos_home = tmp_path
+        yield
 
     def test_history_add(self):
         features = SearchFeatures()
         result = features.history("add", query="test_query")
         assert result["action"] == "add"
         assert result["query"] == "test_query"
+        assert (self.kos_home / "search_history.json").exists()
 
     def test_history_list(self):
         features = SearchFeatures()

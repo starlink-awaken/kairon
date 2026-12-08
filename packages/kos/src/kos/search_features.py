@@ -11,6 +11,7 @@ Usage:
 
 from kos.tokenize import fts_query  # 全文检索式统一分词
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -302,7 +303,13 @@ class SearchFeatures:
         Returns:
             Dict with history entries.
         """
-        history_path = Path.home() / ".kos" / "search_history.json"
+        # 夹具整改: 历史路径遵循 KOS_HOME; 未设置时保持 ~/.kos 缺省兼容。
+        # 此前硬编码 Path.home()/.kos 不读 KOS_HOME, 曾泄漏一条生产写
+        # (INCIDENT-20261208-search-history)。
+        history_path = (
+            Path(os.environ.get("KOS_HOME", str(Path.home() / ".kos")))
+            / "search_history.json"
+        )
 
         if action == "add" and query:
             return self._add_to_history(history_path, query)

@@ -29,6 +29,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
 import threading
 from collections import Counter
 from datetime import datetime, timedelta
@@ -49,7 +50,15 @@ class MemoryTier:
         history_path: str | None = None,
         max_history: int = 200,
     ):
-        self.history_path = Path(history_path) if history_path else Path.home() / ".kos" / "search_history.json"
+        # 同根因整改: 遵循 KOS_HOME (与 kos.search_features.history 一致),
+        # 未设置时保持 ~/.kos 缺省兼容。
+        if history_path:
+            self.history_path = Path(history_path)
+        else:
+            self.history_path = (
+                Path(os.environ.get("KOS_HOME", str(Path.home() / ".kos")))
+                / "search_history.json"
+            )
         self.max_history = max_history
 
         # L1: 短期记忆 (当前会话)

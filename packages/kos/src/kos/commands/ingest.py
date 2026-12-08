@@ -111,10 +111,19 @@ def _is_garbled(text: str) -> bool:
     return any(n in (text or "") for n in GBK_GARBLED_NGRAMS)
 
 
-def _build_record(file_path: Path, root: Path) -> dict[str, Any]:
+DEFAULT_ZONE = "default"
+DEFAULT_SOURCE = "ingest-command"
+
+
+def _build_record(
+    file_path: Path,
+    root: Path,
+    zone: str = DEFAULT_ZONE,
+    source: str | None = None,
+) -> dict[str, Any]:
     rel_path = str(file_path.relative_to(root))
     ext = file_path.suffix.lower()
-    canonical_path = f"kos::{DEFAULT_ZONE}::{rel_path}"
+    canonical_path = f"kos::{zone}::{rel_path}"
     doc_id = hashlib.sha1(canonical_path.encode()).hexdigest()
     raw_text = file_path.read_text(encoding="utf-8", errors="replace")
     metadata: dict[str, Any] = {
@@ -158,9 +167,9 @@ def _build_record(file_path: Path, root: Path) -> dict[str, Any]:
         "doc_id": doc_id,
         "title": title,
         "kind": kind,
-        "zone": DEFAULT_ZONE,
+        "zone": zone,
         "status": "garbled" if _is_garbled(body) else "active",
-        "source": "ingest-command",
+        "source": source or DEFAULT_SOURCE,
         "owner": "",
         "created_at": file_mtime,
         "updated_at": file_mtime,
@@ -239,31 +248,61 @@ def _store_document(record: dict[str, Any]) -> None:
 
 
 def ingest_command(args) -> dict[str, Any]:  # type: ignore[no-untyped-def]
-    root = Path(getattr(args, "path", ".")).expanduser().resolve()
+    root = Path(getattr(args, "path", None) or ".").expanduser().resolve()
     dry_run = bool(getattr(args, "dry_run", False))
     verbose = bool(getattr(args, "verbose", False))
+    zone = getattr(args, "zone", None)
+    files = getattr(args, "files", None)
 
-    if not root.exists():
-        print(f"Error: path not found: {root}", file=sys.stderr)
-        return {"ok": False, "found": 0, "indexed": 0, "skipped": 0}
-    if not root.is_dir():
-        print(f"Error: path is not a directory: {root}", file=sys.stderr)
-        return {"ok": False, "found": 0, "indexed": 0, "skipped": 0}
+    if zone is not None:
+        if not zone or "::" in zone:
+            print("Error: --zone must be a non-empty name without '::'", file=sys.stderr)
+            return {"ok": False, "found": 0, "indexed": 0, "skipped": 0}
+    record_zone = zone or DEFAULT_ZONE
 
-    candidates = list(_iter_supported_files(root))
+    # --files 白名单模式: 仅摄入显式文件, source=绝对路径 (withdraw --files 反查依据)
+    explicit_files: list[Path] | None = None
+    if files:
+        explicit_files = []
+        for f in files:
+            p = Path(f).expanduser().resolve()
+            if not p.exists() or not p.is_file():
+                print(f"Error: file not found: {p}", file=sys.stderr)
+                return {"ok": False, "found": 0, "indexed": 0, "skipped": 0}
+            explicit_files.append(p)
+
+    if explicit_files is not None:
+        candidates: list[Path] = list(explicit_files)
+    else:
+        if not root.exists():
+            print(f"Error: path not found: {root}", file=sys.stderr)
+            return {"ok": False, "found": 0, "indexed": 0, "skipped": 0}
+        if not root.is_dir():
+            print(f"Error: path is not a directory: {root}", file=sys.stderr)
+            return {"ok": False, "found": 0, "indexed": 0, "skipped": 0}
+        candidates = list(_iter_supported_files(root))
     found = len(candidates)
     indexed = 0
     skipped = 0
 
     if verbose:
-        mode = "dry-run" if dry_run else "ingest"
-        print(f"Scanning {root} ({mode})")
+        if explicit_files is not None:
+            mode = "dry-run" if dry_run else "ingest"
+            print(f"Whitelist mode ({mode}): {len(explicit_files)} files, zone={record_zone}")
+        else:
+            mode = "dry-run" if dry_run else "ingest"
+            print(f"Scanning {root} ({mode})")
 
     for file_path in candidates:
-        rel_path = str(file_path.relative_to(root))
+        rel_path = file_path.name if explicit_files is not None else str(file_path.relative_to(root))
         ext = file_path.suffix.lower()
         try:
-            record = _build_record(file_path, root)
+            record = _build_record(
+                file_path,
+                file_path.parent if explicit_files is not None else root,
+                zone=record_zone,
+                source=str(file_path) if explicit_files is not None else None,
+            )
         except Exception as exc:  # noqa: BLE001
             skipped += 1
             if verbose:

@@ -2,8 +2,10 @@
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 src_dir = SCRIPT_DIR / "src"
@@ -122,7 +124,19 @@ class TestContextEngine(unittest.TestCase):
 
 
 class TestMemoryTier(unittest.TestCase):
-    """Test the MemoryTier class."""
+    """Test the MemoryTier class.
+
+    整改 (INCIDENT-20261208-search-history): 记忆历史写入遵循 KOS_HOME 隔离 ——
+    setUp 强制 KOS_HOME 指向临时目录, 写入绝不触达真实 ~/.kos。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env = mock.patch.dict(os.environ, {"KOS_HOME": self._tmp.name})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+        self.addCleanup(self._tmp.cleanup)
+        self.kos_home = Path(self._tmp.name)
 
     def test_import(self):
         from kos.memory_tier import MemoryTier
