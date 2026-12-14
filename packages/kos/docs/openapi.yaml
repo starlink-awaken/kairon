@@ -1,0 +1,644 @@
+openapi: 3.1.0
+info:
+  title: KOS Knowledge Web API
+  version: 2.0.0
+  summary: KOS 知识库 Web 服务 API（FastAPI，`kos web` 启动，端口 8766）
+  description: |
+    依据 src/kos/web/app.py 实读提取 + 本地服务实测（2026-12-14）。
+    覆盖全部 18 个路由：10 个 JSON API + 8 个 HTML 页面。
+    错误响应存在两种信封：手写 `{"error": ...}` / `{"detail": "<string>"}`
+    与 FastAPI 框架校验 `{"detail": [...]}`（见 docs/api-reference.md 审计章节）。
+servers:
+  - url: http://127.0.0.1:8766
+    description: 本机 KOS Web 服务
+tags:
+  - name: search
+    description: 检索与建议
+  - name: context
+    description: LLM 上下文构建
+  - name: knowledge
+    description: 知识库状态
+  - name: legacy
+    description: 遗留与杂项端点
+  - name: collab
+    description: 协作任务 webhook
+  - name: pages
+    description: 服务端渲染 HTML 页面（非 JSON API）
+
+paths:
+  /api/v1/search:
+    get:
+      tags: [search]
+      operationId: searchKnowledge
+      summary: 知识库混合检索（主端点）
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string}
+          description: 检索词（与 query 二选一）
+        - name: query
+          in: query
+          schema: {type: string}
+          description: q 的别名
+        - name: mode
+          in: query
+          schema: {type: string, default: hybrid}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 10}
+      responses:
+        "200":
+          description: 检索结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "422":
+          description: q 与 query 均缺失
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DetailString"
+        "500":
+          description: 检索引擎内部异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/suggest:
+    get:
+      tags: [search]
+      operationId: suggest
+      summary: 前缀补全建议
+      parameters:
+        - name: prefix
+          in: query
+          required: true
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 8}
+      responses:
+        "200":
+          description: 建议列表（空 prefix 也返回 200 空列表）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuggestResponse"
+        "422":
+          description: prefix 缺失
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FastapiValidationError"
+        "500":
+          description: 内部异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/context:
+    get:
+      tags: [context]
+      operationId: buildContext
+      summary: 构建 LLM-ready 上下文
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string}
+        - name: mode
+          in: query
+          schema: {type: string, default: balanced}
+      responses:
+        "200":
+          description: 分段上下文
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContextResponse"
+        "422":
+          description: q 缺失
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FastapiValidationError"
+        "500":
+          description: 内部异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/verify:
+    post:
+      tags: [context]
+      operationId: verifyClaim
+      summary: 对一条 claim 检索佐证
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                claim:
+                  type: string
+                  description: 缺省为空串（空 claim 返回 200，0 证据）
+      responses:
+        "200":
+          description: 证据列表（results 元素同 SearchResult）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyResponse"
+        "422":
+          description: body 缺失或非法 JSON
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FastapiValidationError"
+        "500":
+          description: 内部异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/stats:
+    get:
+      tags: [knowledge]
+      operationId: getStats
+      summary: 知识库统计（文档/实体/关系计数）
+      responses:
+        "200":
+          description: 计数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatsResponse"
+        "503":
+          description: retrievalDatabase 未初始化（sqlite OperationalError）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatsUnavailableResponse"
+        "500":
+          description: 其他异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/health:
+    get:
+      tags: [knowledge]
+      operationId: getHealthV1
+      summary: 知识库深层健康（KosMonitor.index_health）
+      responses:
+        "200":
+          description: 健康详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthV1Response"
+        "500":
+          description: 内部异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/clusters:
+    get:
+      tags: [search]
+      operationId: searchClusters
+      summary: 检索结果按主题聚类
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 10}
+      responses:
+        "200":
+          description: 聚类结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClustersResponse"
+        "422":
+          description: q 缺失或 limit 非整数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FastapiValidationError"
+        "500":
+          description: 内部异常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/search:
+    get:
+      tags: [legacy]
+      operationId: searchLegacyStub
+      summary: 遗留 stub（恒返回空结果，不做检索；主端点为 /api/v1/search）
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string}
+        - name: zone
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 10}
+      responses:
+        "200":
+          description: "恒为 {\"results\": []}"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: {}
+                    maxItems: 0
+
+  /health:
+    get:
+      tags: [legacy]
+      operationId: getHealthMinimal
+      summary: Web 面最小健康（与 /api/v1/health 结构不同）
+      responses:
+        "200":
+          description: 最小健康信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthMinimalResponse"
+
+  /api/collab/callback:
+    post:
+      tags: [collab]
+      operationId: collabCallback
+      summary: AgentMesh 任务状态回调 webhook
+      description: "status 映射: completed→done, failed/cancelled→failed; output/error 写入 resource_usage (截 500 字符)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agentmesh_task_id]
+              properties:
+                agentmesh_task_id: {type: string}
+                status: {type: string}
+                output: {description: 任意 JSON}
+                error: {description: 任意 JSON}
+      responses:
+        "200":
+          description: 任务更新结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CollabCallbackResponse"
+        "400":
+          description: 缺 agentmesh_task_id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: 非法 JSON（语义可疑：客户端错误返回 500）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusErrorEnvelope"
+
+  /:
+    get:
+      tags: [pages]
+      operationId: searchPage
+      summary: 搜索页（HTML）
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string}
+        - name: zone
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 20}
+      responses:
+        "200":
+          description: HTML 搜索页
+          content:
+            text/html:
+              schema: {type: string}
+
+  /graph:
+    get:
+      tags: [pages]
+      operationId: graphPage
+      summary: 图谱页（HTML，实体同心环 + 类型卡阵）
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string}
+      responses:
+        "200":
+          description: HTML 图谱页
+          content:
+            text/html:
+              schema: {type: string}
+
+  /patrol:
+    get:
+      tags: [pages]
+      operationId: patrolPage
+      summary: 巡检页（HTML）
+      responses:
+        "200":
+          description: HTML 巡检页
+          content:
+            text/html:
+              schema: {type: string}
+
+  /context:
+    get:
+      tags: [pages]
+      operationId: contextPage
+      summary: 上下文页（HTML）
+      parameters:
+        - name: q
+          in: query
+          schema: {type: string}
+        - name: budget
+          in: query
+          schema: {type: integer}
+      responses:
+        "200":
+          description: HTML 上下文页
+          content:
+            text/html:
+              schema: {type: string}
+
+  /about:
+    get:
+      tags: [pages]
+      operationId: aboutPage
+      summary: 关于页（HTML）
+      responses:
+        "200":
+          description: HTML 关于页
+          content:
+            text/html:
+              schema: {type: string}
+
+  /ontology:
+    get:
+      tags: [pages]
+      operationId: ontologyRedirect
+      summary: 永久重定向至 /graph
+      responses:
+        "301":
+          description: 301 → /graph
+
+  /entity/{entity_id}:
+    get:
+      tags: [pages]
+      operationId: entityPage
+      summary: 实体详情页（HTML；不存在实体渲染空卡片，非 404）
+      parameters:
+        - name: entity_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: HTML 实体卡片（不存在时为空卡片）
+          content:
+            text/html:
+              schema: {type: string}
+
+  /doc/{doc_id}:
+    get:
+      tags: [pages]
+      operationId: docPage
+      summary: 文档详情页（HTML；不存在返回 404）
+      parameters:
+        - name: doc_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: HTML 文档页
+          content:
+            text/html:
+              schema: {type: string}
+        "404":
+          description: doc 不存在（HTML 错误页）
+
+components:
+  schemas:
+    SearchResult:
+      type: object
+      properties:
+        doc_id: {type: string}
+        title: {type: string}
+        zone: {type: string}
+        kind: {type: string}
+        canonical_path: {type: string}
+        snippet: {type: string}
+        updated_at: {type: string}
+        source: {type: string}
+        _rrf_score: {type: number}
+
+    SearchResponse:
+      type: object
+      required: [query, mode, results]
+      properties:
+        query: {type: string}
+        mode: {type: string}
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchResult"
+        count: {type: integer}
+        query_plan: {type: object}
+        sources: {type: object}
+        elapsed_ms: {type: number}
+
+    SuggestResponse:
+      type: object
+      required: [prefix, suggestions]
+      properties:
+        prefix: {type: string}
+        suggestions:
+          type: array
+          items:
+            type: object
+            properties:
+              text: {type: string}
+              type: {type: string}
+        count: {type: integer}
+
+    ContextResponse:
+      type: object
+      required: [query, mode, sections]
+      properties:
+        query: {type: string}
+        mode: {type: string}
+        persona: {nullable: true}
+        sections:
+          type: array
+          items:
+            type: object
+            properties:
+              type: {type: string}
+              content: {type: string}
+              tokens: {type: integer}
+        total_tokens: {type: integer}
+        sources_count: {type: integer}
+        truncated: {type: boolean}
+        elapsed_ms: {type: number}
+
+    VerifyResponse:
+      type: object
+      required: [claim, evidence_count, results]
+      properties:
+        claim: {type: string}
+        evidence_count: {type: integer}
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchResult"
+
+    StatsResponse:
+      type: object
+      required: [documents, entities, relations]
+      properties:
+        documents: {type: integer}
+        entities: {type: integer}
+        relations: {type: integer}
+
+    StatsUnavailableResponse:
+      type: object
+      required: [status, error, next_action]
+      properties:
+        status: {type: string, const: unavailable}
+        data_quality: {type: string, const: unavailable}
+        error: {type: string}
+        next_action: {type: string}
+
+    HealthV1Response:
+      type: object
+      required: [status, checks, timestamp]
+      properties:
+        status: {type: string, const: healthy}
+        checks:
+          type: object
+          properties:
+            integrity:
+              type: object
+              properties:
+                status: {type: string}
+                detail: {type: string}
+            document_count:
+              type: object
+              properties:
+                status: {type: string}
+                count: {type: integer}
+        timestamp: {type: string}
+
+    HealthMinimalResponse:
+      type: object
+      required: [status, workspace, database]
+      properties:
+        status: {type: string, const: ok}
+        workspace:
+          type: object
+          properties:
+            name: {type: string}
+            zones: {type: integer}
+        database:
+          type: object
+          properties:
+            path: {type: string}
+            reachable: {type: boolean}
+
+    ClustersResponse:
+      type: object
+      required: [clusters]
+      properties:
+        clusters:
+          type: array
+          items:
+            type: object
+            properties:
+              label: {type: string}
+              icon: {type: string}
+              results:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SearchResult"
+              count: {type: integer}
+              zone: {type: string}
+        ungrouped:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchResult"
+
+    CollabCallbackResponse:
+      type: object
+      required: [status, agentmesh_task_id, updated]
+      properties:
+        status: {type: string, const: ok}
+        agentmesh_task_id: {type: string}
+        updated: {type: boolean}
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+
+    StatusErrorEnvelope:
+      type: object
+      required: [status, detail]
+      properties:
+        status: {type: string, const: error}
+        detail: {type: string}
+
+    DetailString:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+
+    FastapiValidationError:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            properties:
+              type: {type: string}
+              loc:
+                type: array
+                items: {}
+              msg: {type: string}
+              input: {}

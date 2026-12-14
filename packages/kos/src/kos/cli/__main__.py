@@ -136,6 +136,31 @@ def _format_status_table(data: dict):  # type: ignore[no-untyped-def, type-arg]
     print()
 
 
+
+    # 产品面聚合 (2026-12-13 产品化: 记忆/本体/向量/巡检一屏)
+    try:
+        import json as _json
+        import os as _os
+        import sqlite3 as _sq
+        from pathlib import Path as _P
+        _home = _P(_os.environ.get("KOS_HOME", str(_P.home() / ".kos")))
+        _conn = _sq.connect(f"file:{_home}/kos-index.sqlite?mode=ro", uri=True)
+        _conn.row_factory = _sq.Row
+        _ents = _conn.execute("SELECT COUNT(*) c FROM kos_entities").fetchone()["c"]
+        _bridge = _conn.execute("SELECT COUNT(*) c FROM kos_entity_docs").fetchone()["c"]
+        _rels = _conn.execute("SELECT COUNT(*) c FROM kos_relations").fetchone()["c"]
+        _hist = _P(_home / "search_history.json")
+        _mem = len(_json.loads(_hist.read_text())) if _hist.exists() else 0
+        try:
+            from kos.semantic import status as _vstat
+            _vec = _vstat().get("status", "?")
+        except Exception:
+            _vec = "unavailable"
+        print(BOLD("\n  产品面"))  # type: ignore[no-untyped-call]
+        print(f"  记忆(L2): {_mem} 条 | 本体: {_ents} 实体/{_rels} 关系/桥 {_bridge} | 向量: {_vec}")
+        print(DIM("  巡检: com.kos.cycle (订阅/共识/陈旧, 1800s) | 增量: com.kos.indexer (300s)"))  # type: ignore[no-untyped-call]
+    except Exception:
+        pass
 def _format_search_table(data: dict):  # type: ignore[no-untyped-def, type-arg]
     """Human-readable search results grouped by zone."""
     q = data.get("query", "")
@@ -1037,7 +1062,7 @@ def main() -> None:
         monitor = KosMonitor()
         action = getattr(args, "action", "full")
         if action == "health":
-            result = monitor.index_health()
+            result = monitor.index_health(deep=True)
         elif action == "quality":
             result = monitor.search_quality()
         elif action == "performance":

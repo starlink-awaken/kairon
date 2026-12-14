@@ -2,194 +2,98 @@
 title: README
 type: doc
 status: active
-last-reviewed: 2026-09-18
+last-reviewed: 2026-12-14
 ---
 
-# KOS — Knowledge Operating System
+# KOS — 个人知识库检索中枢
 
-> 薄薄的知识操作系统层。10 域 6,691 文档跨域搜索 · 40 实体本体建模 · 8 定时任务自动维护。
-
----
-
-## 一、核心理念
-
-你不需要把文件搬到一个地方。KOS 在你的文件之上建一层索引和本体，让所有 Agent 和工具用统一接口访问所有知识。
-
-```
-你的文件夹（不动）  →  KOS 索引层  →  搜索 / 本体 / 图谱 / 报告
-```
-
-## 二、快速开始
-
-### 新用户（一键初始化）
-
-```bash
-# 1. 安装
-pip install -e .
-
-# 2. 设置 KOS_HOME
-export KOS_HOME=$HOME/.kos_home
-bash init_kos_home.sh
-echo 'export KOS_HOME=$HOME/.kos_home' >> ~/.zshrc
-
-# 3. 初始化
-kos init                    # 交互式向导：选目录 → 扫描域 → 生成配置
-kos init --dry-run          # 预览，不写入文件
-```
-
-### 外部工具集成状态
-
-| 工具 | 集成方式 | 版本兼容 | 状态 |
-|---|---|---|---|
-| Minerva 深度研究 | CLI adapter（自动探测 + 版本协商） | ✅ 动态适配 | 可用 |
-| Semantic Scholar | HTTP adapter（Schema 防御解析） | ✅ 降级兼容 | 可用 |
-| Claude Desktop (MCP) | stdio JSON-RPC（协议协商） | ✅ 向后兼容 | 可用 |
-| WPS Note | MCP 声明式（由 WPS 侧实现） | — | 配置中 |
-| FastAPI Web UI | 可选依赖 | — | 需手动安装 |
-
-当外部工具更新时，KOS 适配器会自动探测版本、协商协议，缺失时返回友好降级提示。
-
-### 已有配置用户
-
-```bash
-export KOS_HOME=~/Workspace/kos
-echo 'export KOS_HOME=~/Workspace/kos' >> ~/.zshrc
-
-# 常用命令
-kos search "关键词"        # 跨域搜索
-kos status                 # 系统状态
-kos digest                 # 每日摘要
-kos help                   # 帮助
-```
-
-## 三、功能清单
-
-### 3.1 跨域全文搜索
-
-一次搜索命中所有域。
-
-```bash
-kos search "信息化"                       # 全域搜索
-kos search "考核" --domains gongwen        # 限定公文域
-kos search "发言稿" --templates            # 包含模板库
-kos search "平台" --domains gongwen,guozhuan --limit 5
-```
-
-**特性：** 228K 公文模版默认不参与搜索。加 `--templates` 才查模版。
-
-### 3.2 系统状态一览
-
-```bash
-kos status              # 全貌：5 域文档数 + DB 状态
-kos status --domain gongwen  # 单域
-kos domains             # 域列表
-kos digest              # 每日摘要卡片
-```
-
-### 3.3 本体知识图谱
-
-77 个实体、112 条关系、8 种命名谓词。
-
-```bash
-kos onto card P:xia-mingxing              # 实体卡片
-kos onto path P:xia-mingxing P:chai-hua   # 关系路径
-kos onto list --type Person               # 按类型列出
-kos onto graph --type Person              # Mermaid 图谱
-kos onto discover                         # 隐含关联发现
-kos onto rebuild                          # 一键重建
-```
-
-**8 种谓词：** `reports_to` `manages` `coordinates` `invites_to` `liaises_with` `owns` `works_on` `member_of`
-
-### 3.4 智能推荐
-
-查一个文档时自动发现相关文档。
-
-```bash
-kos related "数字化平台"     # 通过共享实体 + 关键词找到关联文档
-```
-
-### 3.5 周报与每日摘要
-
-```bash
-kos digest    # 今日知识概况
-kos report    # 本周知识动态（最近文档 + 域统计）
-```
-
-**自动推送：** 每日 8:00 cross-domain-sync 完成后自动推送摘要。
-
-### 3.6 索引管理
-
-SHA-256 指纹增量索引，8 线程并行。
-
-```bash
-kos index                    # 全量重建
-kos index --incremental      # 增量更新（秒级）
-kos index --domain gongwen --jobs 8  # 单域并行
-kos diff                     # 查看变更文件
-```
-
-### 3.7 质量维护
-
-四种自动检查。
-
-```bash
-kos audit         # 质量审计：缺标签、待审过期
-kos staleness     # 衰减检测：canonical 超 6 个月
-kos contradict    # 矛盾检测：跨域冲突
-kos suggest       # 建议引擎：标签推荐
-kos all           # 全量巡检
-```
-
-### 3.8 域管理
-
-```bash
-kos onboard ~/新目录 "域名" --identity "角色"   # 接入新域
-kos init                                        # 初始化向导
-kos discover                                    # 跨域关联发现
-```
+> **你的知识散落在备忘录、文档、代码和聊天记录里——KOS 让它们一次搜索全部现身。**
+> KOS（kairon 系 Knowledge Operating System）在你的文件之上建一层只读索引：不搬文件、不改目录，用三臂检索（关键词 + 向量语义 + 知识图谱）把分散的个人知识接成一个可检索、可漫游、可组装的整体，并替你盯着它的新鲜度。
 
 ---
 
-## 四、十域总览
+## 5 分钟上手
 
-| 域 | 图标 | 文档数 | 索引策略 | 访问 |
-|----|------|--------|---------|------|
-| 📂 Workspace | 项目代码 | 2,796 | full_text | 读 |
-| 🔴 驾驶舱 | 架构/治理 | 303 | full_text | 读 |
-| 🟡 学习进化 | Vault 知识库 | 626 | full_text | 读 |
-| 💼 工作文档 | 公文/卫健委/国转 | 1,464 | full_text | 读 |
-| 🟢 个人 | 事务/健康/财务 | 29 | full_text | 读 |
-| 🎨 创意创作 | 创意内容 | 562 | full_text | 读 |
-| 🌐 公共 | 共享资源 | 41 | full_text | 读 |
-| 🏠 家庭生活 | 家庭管理 | 1 | full_text | 读 |
-| ⚙️ OPC | 运营中心 | 18 | full_text | 读 |
-| 📋 OMO | 治理层 | 851 | full_text | 读 |
+三条命令，从安装到第一次检索：
 
-**总计: 6,691 个文档**
+```bash
+# 1. 安装并启动三服务（web 查询面 + indexer 增量索引 + cycle 巡检）
+#    前置: kairon monorepo 可达（含 .venv），KOS_HOME 数据目录已初始化
+python3 scripts/kos_install.py --kos-home <数据目录绝对路径> --kairon <kairon 根>
 
-## 五、自动化
+# 2. 验证服务在役
+curl "http://127.0.0.1:8766/api/v1/health"
 
-| 任务 | 频率 | 内容 |
-|------|------|------|
-| cross-domain-sync | 每日 8:00 | 增量索引 + 实体提取 + 每日摘要 |
-| kos-weekly-health-check | 周一 9:00 | 质量审计 + 衰减 + 矛盾 |
-| emr-biweekly-report | 周四 | 电子病历双周报 |
-| emr-monthly-report | 每月18日 | 电子病历月报 |
-| friday-check | 周五 | 周末工作检查 |
-| waiting-queue-weekly | 周一 | 候诊排队周汇总 |
-| quarterly-review | 季末25日 | 项目季度评审 |
-
-## 六、MCP 工具（Claude Desktop 可用）
-
-搜索、实体、状态等 9 个 tool 可在 Cowork 中直接调用。
-
-## 七、CLI 命令速查
-
-```
-search   domains   status   digest   report   related
-index    diff      audit    staleness  contradict  suggest
-onto     discover  roles    onboard  init     help
+# 3. 打开五页 UI，输入第一个关键词
+open "http://127.0.0.1:8766"
 ```
 
-`kos help <command>` 查看详细用法。
+看到检索页出结果，就完成了第一次检索。想走得更深，读 [docs/quickstart.md](docs/quickstart.md)（15 分钟版：图谱漫游 → 上下文组装 → 常见问题）。
+
+命令行党同样一行搞定：
+
+```bash
+kos search "体检报告"      # 三臂混合检索，CLI 直出
+```
+
+## 核心概念
+
+| 概念 | 一句话 | 详见 |
+|---|---|---|
+| 三臂检索 | 关键词、向量语义、图谱三路并发，RRF 融合排序 | [glossary · 三臂检索](docs/glossary.md#三臂检索) |
+| zone 分域 | 个人 / 家庭 / 默认 / 创世候选，知识各有归属 | [glossary · zone](docs/glossary.md#zone) |
+| 记忆闭环 | 检索行为沉淀为 L1/L2/L3 三层记忆，越用越懂你 | [glossary · 记忆闭环](docs/glossary.md#记忆闭环) |
+| 巡检 | 订阅、共识、陈旧度三项周期体检 | [glossary · 巡检](docs/glossary.md#巡检) |
+| 上下文工厂 | 把检索结果压装成 LLM 可直接消费的上下文 | [glossary · 上下文工厂](docs/glossary.md#上下文工厂) |
+| 索引器 | SHA-256 指纹增量索引，每 300 秒追平文件变化 | [glossary · 索引器](docs/glossary.md#索引器) |
+
+## 架构一图流
+
+```
+你的文件夹（原地不动）
+  ~/Documents/@个人          ~/Documents/@家庭生活      genesis 候选域
+        │  personal zone           │  family zone             │  genesis zone
+        └────────────┬─────────────┴─────────────────────────┘
+                     ▼
+        ┌─────────────────────────┐
+        │  indexer（300s 增量）    │   SHA-256 指纹 diff → SQLite + LanceDB 向量
+        └────────────┬────────────┘
+                     ▼
+        ┌─────────────────────────┐      ┌──────────────────────┐
+        │  三臂检索引擎            │◄────►│  本体图谱             │
+        │  keyword / semantic /   │      │  实体 + 关系（桥）     │
+        │  graph → RRF 融合       │      └──────────────────────┘
+        └────────────┬────────────┘
+                     ▼
+     ┌───────────────┼────────────────┐
+     ▼               ▼                ▼
+  五页 UI         上下文工厂        记忆闭环 L1/L2/L3
+  :8766           （token 预算）    （搜索历史→图谱）
+                     ▼
+     ┌───────────────────────────────┐
+     │  cycle 巡检（1800s）           │  订阅匹配 · 共识过期 · 陈旧度扫描
+     └───────────────────────────────┘
+```
+
+## 服务与命令面
+
+| 服务 | launchd label | 职责 |
+|---|---|---|
+| 查询面 | `com.kos.web` | 127.0.0.1:8766 五页 UI + REST API |
+| 索引器 | `com.kos.indexer` | 300s 指纹增量索引 |
+| 巡检 | `com.kos.cycle` | 1800s 订阅 / 共识 / 陈旧三巡检 |
+
+```bash
+kos search "关键词"     # 检索          kos status   # 系统状态
+kos digest              # 每日摘要       kos report   # 周报
+launchctl list | grep kos.              # 服务在役检查
+```
+
+## 深入文档
+
+- [docs/quickstart.md](docs/quickstart.md) — 15 分钟上手：安装 → 检索 → 图谱 → 上下文 → FAQ
+- [docs/glossary.md](docs/glossary.md) — 术语表：每个词一句白话 + 源码出处
+- [docs/API.md](docs/API.md) — REST API 参考
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 架构设计
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — 运维手册（服务 / 备份 / 故障）
+- [docs/USER-GUIDE.md](docs/USER-GUIDE.md) — 功能全景

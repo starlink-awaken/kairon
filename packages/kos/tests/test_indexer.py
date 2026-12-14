@@ -198,3 +198,108 @@ def test_fresh_index_has_ontology_tables(tmp_path):
     tables = {r[0] for r in conn.execute("select name from sqlite_master where type='table'")}
     assert {"documents", "kos_entity_docs", "kos_entities"} <= tables
     conn.execute("select 1 from documents d where exists (select 1 from kos_entity_docs ed where ed.doc_id = d.doc_id)")
+
+
+class TestIncrementalCleanupGuards:
+    """INC-20261213 守卫与根因修复: 文件存在性真查 + 批量误标回滚.
+
+    事故背景: zones 展开错误时 scanned=0 或源大面积失联, 旧逻辑按时间戳
+    把全库误标 absent (实录 29,700 行). INC-20261213d (独立复核方发现):
+    旧逻辑从不真查文件存在性, 静态库大规模误标是必然.
+    """
+
+    def _make_indexer_with_memdb(self, monkeypatch=None, zone_root=None):
+        import sqlite3
+
+        from kos.maintenance import indexer as idx_mod
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        idx = IncrementalIndexer.__new__(IncrementalIndexer)
+        idx._conn = sqlite3.connect(":memory:")
+        idx._conn.row_factory = sqlite3.Row
+        idx._conn.execute(
+            "CREATE TABLE file_fingerprints ("
+            "canonical_path TEXT, zone TEXT, last_indexed TEXT, absent_since TEXT)"
+        )
+        idx.now = "20261213090000"
+        if monkeypatch is not None:
+            monkeypatch.setattr(
+                "kos.config.get_workspace_manifest",
+                lambda *a, **k: {"zones": {"ws": {"path": str(zone_root)}}} if zone_root else {"zones": {}},
+            )
+        return idx
+
+    def test_mass_absent_rolled_back(self, monkeypatch, tmp_path):
+        """zone 根失联 (目录不存在) + 大库 → 真查 exists 全 False → 超 50% 回滚."""
+        idx = self._make_indexer_with_memdb(monkeypatch, zone_root=tmp_path / "gone")
+        for i in range(150):
+            idx._conn.execute(
+                "INSERT INTO file_fingerprints VALUES (?,?,?,NULL)",
+                (f"kos::ws::old{i}.md", "ws", "20261101000000"),
+            )
+        removed = idx._cleanup_deleted()
+        assert removed == 0
+        marked = idx._conn.execute(
+            "SELECT COUNT(*) FROM file_fingerprints WHERE absent_since IS NOT NULL"
+        ).fetchone()[0]
+        assert marked == 0
+
+    def test_existing_files_refreshed_not_marked(self, monkeypatch, tmp_path):
+        """文件存在 → 刷新 last_indexed, 不标 absent (根因修复核心语义)."""
+        (tmp_path / "a.md").write_text("x", encoding="utf-8")
+        idx = self._make_indexer_with_memdb(monkeypatch, zone_root=tmp_path)
+        idx._conn.execute(
+            "INSERT INTO file_fingerprints VALUES (?,?,?,NULL)",
+            ("kos::ws::a.md", "ws", "20251101000000"),
+        )
+        removed = idx._cleanup_deleted()
+        assert removed == 0
+        row = idx._conn.execute(
+            "SELECT last_indexed, absent_since FROM file_fingerprints"
+        ).fetchone()
+        assert row["last_indexed"] == idx.now
+        assert row["absent_since"] is None
+
+    def test_gone_files_marked_after_grace(self, monkeypatch, tmp_path):
+        """文件不存在且超 7 天宽限 → 正常标 absent (清理功能保留)."""
+        idx = self._make_indexer_with_memdb(monkeypatch, zone_root=tmp_path)
+        idx._conn.execute(
+            "INSERT INTO file_fingerprints VALUES (?,?,?,NULL)",
+            ("kos::ws::deleted.md", "ws", "20261101000000"),
+        )
+        removed = idx._cleanup_deleted()
+        assert removed == 1
+
+    def test_empty_scan_guard_skips_cleanup(self, monkeypatch, tmp_path):
+        """F-03 (复核): run() 空扫描守卫 — scanned=0 且 active>100 → 跳过 cleanup."""
+        idx = self._make_indexer_with_memdb(monkeypatch, zone_root=tmp_path / "gone")
+        for i in range(150):
+            idx._conn.execute(
+                "INSERT INTO file_fingerprints VALUES (?,?,?,NULL)",
+                (f"kos::ws::old{i}.md", "ws", "20261101000000"),
+            )
+        monkeypatch.setattr(idx, "_get_zones", lambda: {"ws": {"path": str(tmp_path / "gone")}})
+        monkeypatch.setattr(
+            idx, "_scan_zone", lambda *a, **k: {"scanned": 0, "added": 0, "updated": 0, "removed": 0, "unchanged": 0, "errors": 0}
+        )
+        stats = idx.run(embed=False)
+        assert stats.get("cleanup_skipped"), "空扫描守卫应写入 cleanup_skipped"
+        assert stats["removed"] == 0
+        marked = idx._conn.execute(
+            "SELECT COUNT(*) FROM file_fingerprints WHERE absent_since IS NOT NULL"
+        ).fetchone()[0]
+        assert marked == 0
+
+    def test_unconfigured_zone_skipped(self, monkeypatch, tmp_path):
+        """zone 未在 manifest (历史 zone) → 跳过, 不标不刷."""
+        idx = self._make_indexer_with_memdb(monkeypatch, zone_root=tmp_path)
+        idx._conn.execute(
+            "INSERT INTO file_fingerprints VALUES (?,?,?,NULL)",
+            ("kos::default::legacy.md", "default", "20251101000000"),
+        )
+        removed = idx._cleanup_deleted()
+        assert removed == 0
+        row = idx._conn.execute(
+            "SELECT last_indexed FROM file_fingerprints"
+        ).fetchone()
+        assert row["last_indexed"] == "20251101000000"

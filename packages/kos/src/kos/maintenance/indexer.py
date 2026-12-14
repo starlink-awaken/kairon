@@ -84,7 +84,25 @@ class IncrementalIndexer:
                     stats[k] += zone_stats.get(k, 0)
 
             # 3. 清理已删除文档
-            stats["removed"] += self._cleanup_deleted()
+            # INC-20261213a 空扫描守卫: zones 展开错误时 scanned=0, 若照常跑
+            # cleanup 会把全库 7 天未更新的行误标 absent (事故实录: 29,700 行
+            # 误标, 靠 absent_since 时间戳手工回滚). scanned=0 且库非空视为
+            # zones 配置异常, 跳过 cleanup 并显式报错.
+            _active_fps = self.conn.execute(
+                "SELECT COUNT(*) FROM file_fingerprints WHERE absent_since IS NULL"
+            ).fetchone()[0]
+            if stats["scanned"] == 0 and _active_fps > 100:
+                stats["cleanup_skipped"] = (  # type: ignore[reportArgumentType]
+                    "empty-scan guard: scanned=0 with {} active fingerprints; "
+                    "zones path expansion likely broken".format(_active_fps)
+                )
+                print(
+                    "[indexer] ERROR: scanned 0 files but {} active fingerprints "
+                    "exist; skipping absent-marking (check KOS_HOME / zone paths)".format(_active_fps),
+                    file=sys.stderr,
+                )
+            else:
+                stats["removed"] += self._cleanup_deleted()
 
             # 4. 更新向量索引 (如果启用). force_embed 回灌模式忽略 added/updated 触发.
             if embed and (force_embed or stats["added"] > 0 or stats["updated"] > 0):
@@ -381,36 +399,79 @@ class IncrementalIndexer:
     # ── 清理 ────────────────────────────────────────────────
 
     def _cleanup_deleted(self) -> int:
-        """清理已删除文档的索引。"""
-        # 标记 fingerprints 中但文件不存在的为 absent
+        """清理已删除文档的索引。
+
+        INC-20261213d 根因修复 (独立复核方发现): 旧逻辑只按 last_indexed>7天
+        标记 absent, 从不真查文件存在性 ("简化处理"); 而 mtime 快速跳过与
+        指纹相同两条路径均不刷新 last_indexed —— 静态库上全员落入 7 天+
+        候选, 大规模误标是旧逻辑的必然 (2026-12-13 事故只是让它暴露).
+
+        新逻辑:
+        - 真做 Path.exists() 检查: 文件存在 → 刷新 last_indexed (时间戳不再
+          腐化); 文件不存在 且 超 7 天宽限 → 标 absent.
+        - zone 未在 manifest 配置的行 (如历史 zone) 跳过, 不标不刷.
+        - INC-20261213b 比例防线后置: 标记完成后 removed > active 50% 视为
+          源大面积失联 (zone 根解析错/unmount 时 exists 全 False), 回滚本次
+          全部标记并报错.
+        """
+        from kos.config import get_workspace_manifest
+
+        zones = get_workspace_manifest().get("zones", {})
+        zone_roots: dict[str, Path] = {}
+        for zid, zcfg in zones.items():
+            p = zcfg.get("path", "")
+            if p:
+                zone_roots[zid] = Path(str(p)).expanduser()
+
         rows = self.conn.execute(
-            "SELECT canonical_path, zone FROM file_fingerprints WHERE absent_since IS NULL"
+            "SELECT canonical_path, last_indexed FROM file_fingerprints WHERE absent_since IS NULL"
         ).fetchall()
+        _active = len(rows)
 
         removed = 0
+        refreshed = 0
+        now = datetime.now()
         for row in rows:
             canonical = row["canonical_path"]
-            # 从 canonical_path 提取文件路径
-            # 格式: kos::zone::relative_path
-            parts = canonical.split("::", 2)
-            if len(parts) >= 3:
-                # 尝试找到实际文件路径
-                zone_path = parts[2]
-                # 简化处理: 检查 fingerprint 是否超过 7 天未更新
-                fp = self.conn.execute(
-                    "SELECT last_indexed FROM file_fingerprints WHERE canonical_path=?", (canonical,)
-                ).fetchone()
-                if fp and fp["last_indexed"]:
-                    try:
-                        last = datetime.strptime(fp["last_indexed"], "%Y%m%d%H%M%S")
-                        if (datetime.now() - last).days > 7:
-                            self.conn.execute(
-                                "UPDATE file_fingerprints SET absent_since=? WHERE canonical_path=?",
-                                (self.now, canonical),
-                            )
-                            removed += 1
-                    except ValueError:
-                        pass
+            parts = canonical.split("::", 2)  # kos::zone::rel
+            if len(parts) < 3:
+                continue
+            _, zone_id, rel_path = parts
+            root = zone_roots.get(zone_id)
+            if root is None:
+                continue  # zone 未配置 (历史 zone/误扫残留) — 不标 absent
+            fpath = root / rel_path
+            if fpath.exists():
+                self.conn.execute(
+                    "UPDATE file_fingerprints SET last_indexed=? WHERE canonical_path=?",
+                    (self.now, canonical),
+                )
+                refreshed += 1
+                continue
+            try:
+                last = datetime.strptime(row["last_indexed"] or "19700101000000", "%Y%m%d%H%M%S")
+            except ValueError:
+                continue
+            if (now - last).days > 7:
+                self.conn.execute(
+                    "UPDATE file_fingerprints SET absent_since=? WHERE canonical_path=?",
+                    (self.now, canonical),
+                )
+                removed += 1
+
+        # INC-20261213b 后置比例防线: 半库消失是事故不是常态.
+        if _active > 100 and removed * 2 > _active:
+            self.conn.execute(
+                "UPDATE file_fingerprints SET absent_since=NULL WHERE absent_since=?",
+                (self.now,),
+            )
+            self.conn.commit()
+            print(
+                "[indexer] ERROR: would mark {} absent (>50% of {} active); "
+                "rolled back — source likely unavailable".format(removed, _active),
+                file=sys.stderr,
+            )
+            return 0
 
         self.conn.commit()
         return removed

@@ -26,6 +26,15 @@ class GraphRAGReasoner:
     """GraphRAG 深度推理引擎。"""
 
     def __init__(self, db_path: str | None = None, llm_callable=None):
+        # INC-20261213e: 无参构造时默认接 LLM 桥 (经 llm_gateway 的网关),
+        # 把 rule 兜底升级为真 LLM 多跳推理; 显式传 llm_callable 仍可覆盖
+        # (含传 False/零值时不接). 网关故障由桥内部回落, 不拖死查询.
+        if llm_callable is None:
+            try:
+                from kos.graphrag_engine.llm_bridge import make_llm_callable
+                llm_callable = make_llm_callable()
+            except Exception:
+                llm_callable = None
         self.db_path = db_path or get_artifact_path("retrievalDatabase")
         self._conn = None
         self._llm = llm_callable

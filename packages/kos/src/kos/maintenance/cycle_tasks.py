@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""kos 周期任务 — 订阅检查 / 共识过期巡检 / 知识陈旧扫描.
+
+此前三者全部"实现闲置" (探子实证): subscription.check_matches 无人调,
+consensus 表从未建, freshness TTL 零消费者. 本模块提供统一入口, 由
+launchd (com.kos.cycle, 600s) 驱动, 亦可手动:
+
+    python -m kos.maintenance.cycle_tasks [--subscriptions] [--consensus] [--freshness]
+
+语义: 只读巡检 + 轻量写 (建表/推进 last_check), 输出 JSON 摘要,
+任何子任务失败不拖垮其余 (独立 try/except).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import sys
+from datetime import datetime
+from pathlib import Path
+
+
+def _kos_db() -> sqlite3.Connection:
+    home = Path(__import__("os").environ.get("KOS_HOME", str(Path.home() / ".kos")))
+    conn = sqlite3.connect(home / "kos-index.sqlite")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def run_subscriptions() -> dict:
+    """遍历活跃订阅, 推进 last_check, 汇总新匹配."""
+    from kos.agent.subscription import SubscriptionService
+
+    svc = SubscriptionService()
+    conn = svc.conn if hasattr(svc, "conn") else None
+    rows = (conn or _kos_db()).execute(
+        "SELECT sub_id, topic FROM kos_subscriptions WHERE active=1"
+    ).fetchall()
+    matched, checked = 0, 0
+    for r in rows:
+        try:
+            out = svc.check_matches(r["sub_id"])
+            checked += 1
+            matched += len(out.get("matches", []) if isinstance(out, dict) else [])
+        except Exception as e:
+            print(f"[cycle] subscription {r['sub_id']}: {type(e).__name__}", file=sys.stderr)
+    return {"checked": checked, "new_matches": matched}
+
+
+def run_consensus() -> dict:
+    """过期共识清单 (确认流的候选输入)."""
+    from kos.consensus.api import list_expired_consensus
+
+    expired = list_expired_consensus()
+    return {"expired": len(expired), "items": [str(e.get("entity_id", e))[:40] for e in expired[:5]]}
+
+
+def run_freshness() -> dict:
+    """陈旧知识扫描 — 直查 documents.updated_at (FreshnessManager 的
+    eidos MemoryGraph 依赖断裂, 探子实证无法独立实例化; 语义等价的
+    SQL 降级版, eidos 恢复后切回 TTL 分类口径)."""
+    from datetime import timedelta
+
+    cutoff = (datetime.now() - timedelta(days=90)).strftime("%Y%m%d%H%M%S")
+    conn = _kos_db()
+    stale = conn.execute(
+        "SELECT COUNT(*) FROM documents WHERE updated_at < ?", (cutoff,)
+    ).fetchone()[0]
+    total = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+    pct = round(stale / total * 100, 1) if total else 0
+    return {"stale_count": stale, "total": total, "stale_pct": pct, "window_days": 90}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="kos cycle tasks")
+    ap.add_argument("--subscriptions", action="store_true")
+    ap.add_argument("--consensus", action="store_true")
+    ap.add_argument("--freshness", action="store_true")
+    args = ap.parse_args()
+    run_all = not (args.subscriptions or args.consensus or args.freshness)
+
+    out: dict = {"timestamp": datetime.now().isoformat(timespec="seconds")}
+    if args.subscriptions or run_all:
+        try:
+            out["subscriptions"] = run_subscriptions()
+        except Exception as e:
+            out["subscriptions"] = {"error": f"{type(e).__name__}: {e}"}
+    if args.consensus or run_all:
+        try:
+            out["consensus"] = run_consensus()
+        except Exception as e:
+            out["consensus"] = {"error": f"{type(e).__name__}: {e}"}
+    if args.freshness or run_all:
+        try:
+            out["freshness"] = run_freshness()
+        except Exception as e:
+            out["freshness"] = {"error": f"{type(e).__name__}: {e}"}
+
+    print(json.dumps(out, ensure_ascii=False, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

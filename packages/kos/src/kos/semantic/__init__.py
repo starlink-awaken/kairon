@@ -35,7 +35,24 @@ logger = logging.getLogger(__name__)
 
 # Primary embedding backend: aetherforge gateway 别名 "embedding"(oMLX 常驻 Qwen3-Embedding-8B, 4096d)。
 # 地址与密钥统一由 kos.llm_gateway 解析; 不要在这里再写死 IP 或 key。
-OMLX_EMBED_MODEL = os.environ.get("OMLX_EMBED_MODEL", "embedding")
+def _embed_model_setting() -> str:
+    # 产品化 (INC-20261213g): KOS_HOME/config.json 的 embed.model 优先于 env —
+    # 服务进程 (plist env) 与 CLI 会话 (无 env) 口径统一, 消灭跨会话
+    # model_mismatch 假象 (12-13 实录: CLI status 误报向量臂失效).
+    try:
+        import json as _json
+        from pathlib import Path as _P
+        _cfg = _P(os.environ.get("KOS_HOME", str(_P.home() / ".kos"))) / "config.json"
+        if _cfg.exists():
+            _m = (_json.loads(_cfg.read_text()).get("embed") or {}).get("model")
+            if _m:
+                return str(_m)
+    except Exception:
+        pass
+    return os.environ.get("OMLX_EMBED_MODEL", "embedding")
+
+
+OMLX_EMBED_MODEL = _embed_model_setting()
 
 # ── Model Registry ─────────────────────────────────────
 # Available embedding models with auto-switching support.
@@ -167,6 +184,19 @@ def _embed_gateway_url() -> str:
     gateway_url() 被 ontology/multimodal 的 LLM 调用共用, 嵌入若借道
     LLM_GATEWAY_URL 切到嵌入服务会把它们一起打死; 故独立变量独立回落。
     """
+    # 产品化 (INC-20261213g 续): embed URL 同模型名一并下沉 config —
+    # CLI 会话无 plist env 时不再回落 llm 网关 4000 (探测 503 → 指纹漂移
+    # → status 误报 model_mismatch).
+    try:
+        import json as _json
+        from pathlib import Path as _P
+        _cfg = _P(os.environ.get("KOS_HOME", str(_P.home() / ".kos"))) / "config.json"
+        if _cfg.exists():
+            _u = (_json.loads(_cfg.read_text()).get("embed") or {}).get("url")
+            if _u:
+                return str(_u)
+    except Exception:
+        pass
     return os.environ.get("KOS_EMBED_URL") or gateway_url()
 
 

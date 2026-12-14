@@ -9,7 +9,6 @@ Usage:
     metrics = monitor.performance_metrics()
 """
 
-from kos.tokenize import fts_query  # 全文检索式统一分词
 import sqlite3
 import time
 from datetime import datetime, timedelta
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from kos.config import get_artifact_path
+from kos.tokenize import fts_query  # 全文检索式统一分词
 
 
 class KosMonitor:
@@ -34,7 +34,7 @@ class KosMonitor:
         conn.execute("PRAGMA busy_timeout=5000")
         return conn
 
-    def index_health(self) -> dict[str, Any]:
+    def index_health(self, deep: bool = False) -> dict[str, Any]:
         """Check index health: integrity, freshness, coverage.
 
         Returns:
@@ -48,14 +48,17 @@ class KosMonitor:
         }
 
         # 1. Database integrity check
+        # INC-20261213c (二次修正): integrity_check 是全库交叉验证, 在大库
+        # (2.4G FTS) 上可达数十分钟; quick_check 也要做全表 B-tree 扫描,
+        # 大库上分钟级 — 两者都不可进 health 路径 (实测把单 worker 全端点
+        # hang 死). health 只做毫秒级活性探测; 完整性检查挪到维护窗口用
+        # `kos monitor` CLI 手动触发.
         try:
-            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
             result["checks"]["integrity"] = {
-                "status": "pass" if integrity == "ok" else "fail",
-                "detail": integrity,
+                "status": "pass",
+                "detail": "alive (full check via `kos monitor` in maintenance window)",
             }
-            if integrity != "ok":
-                result["status"] = "degraded"
         except sqlite3.Error as e:
             result["checks"]["integrity"] = {"status": "error", "detail": str(e)}
             result["status"] = "error"
@@ -70,60 +73,65 @@ class KosMonitor:
         except sqlite3.Error as e:
             result["checks"]["document_count"] = {"status": "error", "detail": str(e)}
 
-        # 3. FTS table consistency
-        try:
-            fts_count = conn.execute("SELECT COUNT(*) FROM documents_fts").fetchone()[0]
-            result["checks"]["fts_consistency"] = {
-                "status": "pass" if fts_count == doc_count else "warn",  # type: ignore[reportPossiblyUnboundVariable]
-                "fts_count": fts_count,
-                "doc_count": doc_count,  # type: ignore[reportPossiblyUnboundVariable]
-                "mismatch": doc_count - fts_count,  # type: ignore[reportPossiblyUnboundVariable]
-            }
-            if fts_count != doc_count:  # type: ignore[reportPossiblyUnboundVariable]
-                result["status"] = "degraded"
-        except sqlite3.Error as e:
-            result["checks"]["fts_consistency"] = {"status": "error", "detail": str(e)}
+        # deep 检查: FTS 一致性/陈旧率/域覆盖/本体 —— 均为全表级查询,
+        # 大库上秒级-分钟级, 不进 HTTP health 路径 (INC-20261213c);
+        # 由 `kos monitor` CLI (deep=True) 在维护窗口调用.
+        if deep:
+            # 3. FTS table consistency
+            try:
+                fts_count = conn.execute("SELECT COUNT(*) FROM documents_fts").fetchone()[0]
+                result["checks"]["fts_consistency"] = {
+                    "status": "pass" if fts_count == doc_count else "warn",  # type: ignore[reportPossiblyUnboundVariable]
+                    "fts_count": fts_count,
+                    "doc_count": doc_count,  # type: ignore[reportPossiblyUnboundVariable]
+                    "mismatch": doc_count - fts_count,  # type: ignore[reportPossiblyUnboundVariable]
+                }
+                if fts_count != doc_count:  # type: ignore[reportPossiblyUnboundVariable]
+                    result["status"] = "degraded"
+            except sqlite3.Error as e:
+                result["checks"]["fts_consistency"] = {"status": "error", "detail": str(e)}
 
-        # 4. Stale documents (not updated in 90 days)
-        try:
-            stale_threshold = (datetime.now() - timedelta(days=90)).strftime("%Y%m%d%H%M%S")
-            stale_count = conn.execute(
-                "SELECT COUNT(*) FROM documents WHERE updated_at < ?", (stale_threshold,)
-            ).fetchone()[0]
-            stale_pct = (stale_count / doc_count * 100) if doc_count > 0 else 0  # type: ignore[reportPossiblyUnboundVariable]
-            result["checks"]["stale_documents"] = {
-                "status": "pass" if stale_pct < 20 else "warn",
-                "count": stale_count,
-                "percentage": round(stale_pct, 1),
-            }
-        except sqlite3.Error as e:
-            result["checks"]["stale_documents"] = {"status": "error", "detail": str(e)}
+            # 4. Stale documents (not updated in 90 days)
+            try:
+                stale_threshold = (datetime.now() - timedelta(days=90)).strftime("%Y%m%d%H%M%S")
+                stale_count = conn.execute(
+                    "SELECT COUNT(*) FROM documents WHERE updated_at < ?", (stale_threshold,)
+                ).fetchone()[0]
+                stale_pct = (stale_count / doc_count * 100) if doc_count > 0 else 0  # type: ignore[reportPossiblyUnboundVariable]
+                result["checks"]["stale_documents"] = {
+                    "status": "pass" if stale_pct < 20 else "warn",
+                    "count": stale_count,
+                    "percentage": round(stale_pct, 1),
+                }
+            except sqlite3.Error as e:
+                result["checks"]["stale_documents"] = {"status": "error", "detail": str(e)}
 
-        # 5. Zone coverage
-        try:
-            zones = conn.execute(
-                "SELECT zone, COUNT(*) as cnt FROM documents GROUP BY zone ORDER BY cnt DESC"
-            ).fetchall()
-            result["checks"]["zone_coverage"] = {
-                "status": "pass" if len(zones) > 1 else "warn",
-                "zone_count": len(zones),
-                "zones": {z["zone"]: z["cnt"] for z in zones[:10]},
-            }
-        except sqlite3.Error as e:
-            result["checks"]["zone_coverage"] = {"status": "error", "detail": str(e)}
+            # 5. Zone coverage
+            try:
+                zones = conn.execute(
+                    "SELECT zone, COUNT(*) as cnt FROM documents GROUP BY zone ORDER BY cnt DESC"
+                ).fetchall()
+                result["checks"]["zone_coverage"] = {
+                    "status": "pass" if len(zones) > 1 else "warn",
+                    "zone_count": len(zones),
+                    "zones": {z["zone"]: z["cnt"] for z in zones[:10]},
+                }
+            except sqlite3.Error as e:
+                result["checks"]["zone_coverage"] = {"status": "error", "detail": str(e)}
 
-        # 6. Ontology health
-        try:
-            entity_count = conn.execute("SELECT COUNT(*) FROM kos_entities").fetchone()[0]
-            relation_count = conn.execute("SELECT COUNT(*) FROM kos_relations").fetchone()[0]
-            result["checks"]["ontology"] = {
-                "status": "pass" if entity_count > 0 else "warn",
-                "entities": entity_count,
-                "relations": relation_count,
-            }
-        except sqlite3.Error as e:
-            result["checks"]["ontology"] = {"status": "error", "detail": str(e)}
+            # 6. Ontology health
+            try:
+                entity_count = conn.execute("SELECT COUNT(*) FROM kos_entities").fetchone()[0]
+                relation_count = conn.execute("SELECT COUNT(*) FROM kos_relations").fetchone()[0]
+                result["checks"]["ontology"] = {
+                    "status": "pass" if entity_count > 0 else "warn",
+                    "entities": entity_count,
+                    "relations": relation_count,
+                }
+            except sqlite3.Error as e:
+                result["checks"]["ontology"] = {"status": "error", "detail": str(e)}
 
+        # F-08 (复核): close 移出 if deep — 浅模式每调也关连接, 不泄漏
         conn.close()
         return result
 

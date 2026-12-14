@@ -24,6 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mem0 = ["mem0ai"]
+vector = ["lancedb>=0.33.0,<0.34"]
 
 [project.scripts]
 kos = "kos.cli.__main__:main"

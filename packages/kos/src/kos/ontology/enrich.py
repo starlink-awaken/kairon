@@ -97,8 +97,12 @@ def _enrich_with_local_llm(conn: sqlite3.Connection, now: str) -> int:
         return 0
 
     # 2. 查找所有描述缺失或仅有默认占位描述的实体
-    query = """
-        SELECT entity_id, entity_type, label, source_file, description
+    # INC-20261213f: source_file 列并非所有 schema 版本都有 (实测 12-13 库无);
+    # 动态检测列存在性, 缺失时退化为无源码上下文模式 (context 为空).
+    _cols = {r[1] for r in conn.execute("PRAGMA table_info(kos_entities)").fetchall()}
+    _src = ", source_file" if "source_file" in _cols else ", NULL AS source_file"
+    query = f"""
+        SELECT entity_id, entity_type, label{_src}, description
         FROM kos_entities
         WHERE description IS NULL
            OR description = ''

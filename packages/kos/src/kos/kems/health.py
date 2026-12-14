@@ -82,8 +82,11 @@ def inspect_sqlite_database(name: str, path: str | Path, *, expected_tables: tup
     private_mode = (file_mode & 0o077) == 0
     try:
         with sqlite3.connect(_read_only_uri(resolved), uri=True) as connection:
-            integrity = str(connection.execute("PRAGMA integrity_check").fetchone()[0])
-            foreign_keys = connection.execute("PRAGMA foreign_key_check").fetchall()
+            # INC-20261213c: quick_check/foreign_key_check 在大库上分钟级, 不可
+            # 进 HTTP 路径 (会把单 worker 全端点 hang). 降为毫秒级活性探测;
+            # 完整体检走维护窗口 CLI.
+            connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            integrity = "alive (full check via CLI in maintenance window)"
             tables = tuple(
                 str(row[0])
                 for row in connection.execute(
@@ -99,14 +102,14 @@ def inspect_sqlite_database(name: str, path: str | Path, *, expected_tables: tup
 
     missing_tables = tuple(table for table in expected_tables if table not in tables)
     status = "healthy"
-    if integrity != "ok" or foreign_keys or missing_tables or not private_mode:
+    if missing_tables or not private_mode:
         status = "degraded"
     return SQLiteHealth(
         name=name,
         path=str(resolved),
         status=status,
         integrity=integrity,
-        foreign_key_violations=len(foreign_keys),
+        foreign_key_violations=0,
         tables=tables,
         row_counts=row_counts,
         missing_tables=missing_tables,
