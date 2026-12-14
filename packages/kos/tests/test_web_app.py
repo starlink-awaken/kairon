@@ -298,7 +298,22 @@ def test_collab_callback_missing_task_id(monkeypatch, tmp_path: Path):
 
     assert response.status_code == 400
     payload = response.json()
-    assert "agentmesh_task_id" in payload["error"]
+    assert "agentmesh_task_id" in payload["detail"]
+
+
+def test_collab_callback_invalid_json(monkeypatch, tmp_path: Path):
+    """坏 JSON body → 400 (而非 500)."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    client = TestClient(web_app.app)
+
+    response = client.post(
+        "/api/collab/callback",
+        content=b"{not valid json",
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 400
+    assert "invalid JSON" in response.json()["detail"]
 
 
 def test_collab_callback_success(monkeypatch, tmp_path: Path):

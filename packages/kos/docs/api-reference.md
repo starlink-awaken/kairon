@@ -69,24 +69,26 @@
 
 | 状态码 | 触发条件 | 响应体 |
 |---|---|---|
-| 422 | `q` 与 `query` 均缺失 | `{"detail": "q or query is required"}` |
+| 422 | `q` 与 `query` 均缺失 | 数组信封：`{"detail": [{"type": "value_error", "loc": ["query", "q"], "msg": "q or query is required", "input": null}]}` |
+| 422 | `q` 超过 200 字符 | 数组信封（msg: `q too long: max 200 chars`）。`q`/`query` 长度上限 200 字符，页面与 API 同门 |
 | 500 | 检索引擎内部异常 | `{"error": "<异常消息>"}` |
 
 ```bash
 curl --noproxy '*' "http://127.0.0.1:8766/api/v1/search?q=知识&limit=3"
 curl --noproxy '*' "http://127.0.0.1:8766/api/v1/search"
-# → 422 {"detail":"q or query is required"}
+# → 422 {"detail":[{"type":"value_error","loc":["query","q"],"msg":"q or query is required","input":null}]}
 ```
 
 ### 2. GET /api/v1/suggest — 搜索建议
 
-前缀补全建议（基于知识库文档标题/实体标签）。
+前缀补全建议（基于知识库文档标题/实体标签）。推荐用 `q`；`prefix` 为兼容别名（`q` 优先），长度上限 200 字符。
 
 **查询参数**
 
 | 参数 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `prefix` | string | 是 | — | 前缀 |
+| `q` | string | 是（或 `prefix`） | — | 查询前缀，≤200 字符 |
+| `prefix` | string | 否 | — | 兼容别名（旧客户端） |
 | `limit` | int | 否 | `8` | 建议条数上限 |
 
 **响应 200**
@@ -106,7 +108,8 @@ curl --noproxy '*' "http://127.0.0.1:8766/api/v1/search"
 
 | 状态码 | 触发条件 | 响应体 |
 |---|---|---|
-| 422 | `prefix` 缺失 | FastAPI 数组格式：`{"detail": [{"type": "missing", "loc": ["query", "prefix"], "msg": "Field required"}]}` |
+| 422 | `q` 与 `prefix` 均缺失 | 数组信封：`{"detail": [{"type": "value_error", "loc": ["query", "q"], "msg": "q or prefix is required", "input": null}]}` |
+| 422 | 超过 200 字符 | 数组信封（msg: `q too long: max 200 chars`） |
 | 500 | 内部异常 | `{"error": "<异常消息>"}` |
 
 实测注意：`prefix=`（空字符串）**不报错**，返回 `200 {"suggestions": [], "prefix": ""}`。
@@ -180,7 +183,8 @@ curl --noproxy '*' "http://127.0.0.1:8766/api/v1/context?q=知识"
 
 | 状态码 | 触发条件 | 响应体 |
 |---|---|---|
-| 422 | body 不是合法 JSON | `{"detail": [{"type": "json_invalid", "loc": ["body", 0], "msg": "JSON decode error"}]}` |
+| 400 | body 不是合法 JSON | `{"detail": "invalid JSON body"}` |
+| 400 | 缺 `agentmesh_task_id` | `{"detail": "missing agentmesh_task_id"}` |
 | 422 | 无 body | `{"detail": [{"type": "missing", "loc": ["body"], "msg": "Field required"}]}` |
 | 500 | 内部异常 | `{"error": "<异常消息>"}` |
 

@@ -34,11 +34,11 @@ paths:
       parameters:
         - name: q
           in: query
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
           description: 检索词（与 query 二选一）
         - name: query
           in: query
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
           description: q 的别名
         - name: mode
           in: query
@@ -75,7 +75,7 @@ paths:
         - name: prefix
           in: query
           required: true
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
         - name: limit
           in: query
           schema: {type: integer, default: 8}
@@ -108,7 +108,7 @@ paths:
         - name: q
           in: query
           required: true
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
         - name: mode
           in: query
           schema: {type: string, default: balanced}
@@ -220,7 +220,7 @@ paths:
         - name: q
           in: query
           required: true
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
         - name: limit
           in: query
           schema: {type: integer, default: 10}
@@ -252,7 +252,7 @@ paths:
       parameters:
         - name: q
           in: query
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
         - name: zone
           in: query
           schema: {type: string}
@@ -332,7 +332,7 @@ paths:
       parameters:
         - name: q
           in: query
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
         - name: zone
           in: query
           schema: {type: string}
@@ -354,7 +354,7 @@ paths:
       parameters:
         - name: q
           in: query
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
       responses:
         "200":
           description: HTML 图谱页
@@ -382,7 +382,7 @@ paths:
       parameters:
         - name: q
           in: query
-          schema: {type: string}
+          schema: {type: string, maxLength: 200}
         - name: budget
           in: query
           schema: {type: integer}

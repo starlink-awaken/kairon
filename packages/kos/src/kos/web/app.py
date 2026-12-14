@@ -85,6 +85,11 @@ def _meter(service: str, q: str, result: dict) -> None:
         pass
 
 
+def _vdetail(msg: str, param: str = "q") -> list[dict]:
+    """FastAPI 数组信封 422 (与 RequestValidationError 原生格式一致, 统一 API 错误口径)."""
+    return [{"type": "value_error", "loc": ["query", param], "msg": msg, "input": None}]
+
+
 @app.get("/api/v1/search")
 async def api_search(
     q: str | None = Query(None),
@@ -96,11 +101,11 @@ async def api_search(
     if not q:
         from fastapi import HTTPException
 
-        raise HTTPException(status_code=422, detail="q or query is required")
+        raise HTTPException(status_code=422, detail=_vdetail("q or query is required"))
     if len(q) > 200:
         from fastapi import HTTPException
 
-        raise HTTPException(status_code=422, detail="q too long: max 200 chars")
+        raise HTTPException(status_code=422, detail=_vdetail("q too long: max 200 chars"))
     """Search knowledge base. Used by cockpit proxy and other integrations."""
     try:
         from kos.hybrid_search import HybridSearchEngine
@@ -126,9 +131,9 @@ async def api_suggest(prefix: str | None = Query(None), q: str | None = Query(No
 
     term = q or prefix
     if not term:
-        raise HTTPException(status_code=422, detail="q or prefix is required")
+        raise HTTPException(status_code=422, detail=_vdetail("q or prefix is required", param="q"))
     if len(term) > 200:
-        raise HTTPException(status_code=422, detail="q too long: max 200 chars")
+        raise HTTPException(status_code=422, detail=_vdetail("q too long: max 200 chars", param="q"))
     try:
         from kos.search_features import SearchFeatures
 
@@ -982,6 +987,9 @@ async def entity_page(entity_id: str) -> Any:
     finally:
         if conn is not None:
             conn.close()
+    if not entity:
+        # 与 /doc 对齐: 不存在 → 404 (而非 200 空卡)
+        return HTMLResponse("<h1>Entity not found</h1>", status_code=404)
     return render("entity", entity=entity, outgoing=outgoing, incoming=incoming, doc_count=doc_count)
 
 
@@ -1167,11 +1175,18 @@ async def collab_callback(request: Request):  # type: ignore[no-untyped-def]
     Expects JSON body: {agentmesh_task_id, status, output, error}
     """
     try:
-        body = await request.json()
+        try:
+            body = await request.json()
+        except Exception:
+            # 坏 JSON → 400 (而非落进外层 500)
+            return JSONResponse(
+                {"detail": "invalid JSON body"},
+                status_code=400,
+            )
         agentmesh_task_id = body.get("agentmesh_task_id")
         if not agentmesh_task_id:
             return JSONResponse(
-                {"error": "missing agentmesh_task_id"},
+                {"detail": "missing agentmesh_task_id"},
                 status_code=400,
             )
 
@@ -1203,4 +1218,4 @@ async def collab_callback(request: Request):  # type: ignore[no-untyped-def]
         }
     except Exception as e:  # noqa: BLE001
         logger.warning("collab callback failed: %s", e)
-        return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
+        return JSONResponse({"detail": str(e)}, status_code=500)
