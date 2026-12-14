@@ -33,6 +33,10 @@
 #   B3 默认路由按字段解析 (default / 0.0.0.0/0 / 00000000), 接口表与路由表
 #      分开采集, 接口表必须恰为 lo;
 #   B4 tmpfs 只读判定修正为「显式带 ro 才是只读」, 声明应可写的 tmpfs 若只读 FAIL.
+#
+# B07 round3 整改 (2026-12-14, 只收紧不放宽):
+#   C1 双向冲突与未知一律 FAIL: RW=True+ro、RW=False+rw、RW 缺失(带 ro/rw)
+#      均为冲突/无法判定; 仅 RW=False(无 rw) 判只读、RW=True(无 ro) 判可写.
 # ============================================================================
 set -euo pipefail
 
@@ -107,16 +111,29 @@ for m in mounts:
     opts = [o for o in opts if o]
     rw = m.get("RW")
     ro_opt = "ro" in opts
-    # 只读性的可信来源是 RW (podman 6.2.1 口径); Options 的 ro 仅作一致性核对:
-    # RW=True 且 Options 含 ro = 读写声明冲突, 不得用 ro 抵消 RW (B07 round2).
+    rw_opt = "rw" in opts
+    # 只读性的可信来源是 RW (podman 6.2.1 口径); Options 仅作一致性核对.
+    # B07 round3: 双向冲突与未知一律 FAIL ——
+    #   RW=True  + ro            → 冲突 (不得以 ro 抵消 RW)
+    #   RW=False + rw            → 冲突 (不得以 rw 抵消 RW)
+    #   RW 缺失  (+/- ro/rw)     → 无法判定
+    conflict = None
+    if rw is True and ro_opt:
+        conflict = "RW=True 且 Options 含 ro"
+    elif rw is False and rw_opt:
+        conflict = "RW=False 且 Options 含 rw"
+    elif rw is None and (ro_opt or rw_opt):
+        conflict = "RW 缺失但 Options 声明 ro/rw (无法判定)"
     records.append({
         "destination": m.get("Destination", ""),
         "type": m.get("Type", ""),
         "source": m.get("Source", "") or "",
         "rw": rw,
         "ro_option": ro_opt,
-        "read_only": (rw is False) or (rw is None and ro_opt),
-        "rw_ro_conflict": (rw is True and ro_opt),
+        "rw_option": rw_opt,
+        "read_only": (True if rw is False else (False if rw is True else None)),
+        "read_only_known": rw in (True, False),
+        "conflict": conflict,
         "options": opts,
     })
 for dest, optstr in tmpfs.items():
@@ -125,8 +142,11 @@ for dest, optstr in tmpfs.items():
     # 修正 0004 的取反错误: tmpfs 只有显式带 ro 选项才是只读 (B07 round2 MINOR).
     records.append({
         "destination": dest, "type": "tmpfs", "source": "",
-        "rw": None, "ro_option": ro_opt, "read_only": ro_opt,
-        "rw_ro_conflict": False, "options": opts,
+        "rw": None, "ro_option": ro_opt, "rw_option": "rw" in opts,
+        "read_only": ro_opt,
+        "read_only_known": True,   # tmpfs 只读性完全由挂载选项决定
+        "conflict": None,
+        "options": opts,
     })
 
 def norm(p):
@@ -150,7 +170,10 @@ for dest, r in seen.items():
     if dest not in ALLOWED:
         extra = ""
         if r["type"] == "bind":
-            extra = " 可写" if not r["read_only"] else " 只读"
+            if r["read_only"] is None:
+                extra = " 只读性未知"
+            else:
+                extra = " 可写" if not r["read_only"] else " 只读"
         unexpected.append(f"{dest}({r['type']}){extra}")
 for dest, typ in ALLOWED.items():
     if dest not in seen:
@@ -162,8 +185,10 @@ if wt is not None:
         bad.append(f"/work/kairon 类型非 bind: {wt['type']}")
     if norm(wt["source"]) != norm(worktree_expected):
         bad.append(f"/work/kairon 源不符: {wt['source']!r} != {worktree_expected!r}")
-    if wt["rw_ro_conflict"]:
-        bad.append(f"/work/kairon 读写冲突: RW=True 且 Options 含 ro (不得以 ro 抵消 RW) Options={wt['options']!r}")
+    if wt["conflict"]:
+        bad.append(f"/work/kairon 读写冲突: {wt['conflict']} Options={wt['options']!r}")
+    elif not wt["read_only_known"]:
+        bad.append(f"/work/kairon 只读性无法判定: RW 缺失 Options={wt['options']!r}")
     elif not wt["read_only"]:
         bad.append(f"/work/kairon 非只读: RW={wt['rw']!r} Options={wt['options']!r}")
 
@@ -173,12 +198,13 @@ if ev is not None:
         bad.append(f"/tmp-kos/evidence 类型非 bind: {ev['type']}")
     if norm(ev["source"]) != norm(evidence_expected):
         bad.append(f"/tmp-kos/evidence 源不符: {ev['source']!r} != {evidence_expected!r}")
-    # 必须 RW=True 且 Options 不含 ro (B07 round2: RW=True+ro 为冲突, 不得放行;
-    # RW 字段缺失时无法证明可写 → FAIL 并显式记录, 不再回退 Options 判定).
-    if ev["rw_ro_conflict"]:
-        bad.append(f"/tmp-kos/evidence 读写冲突: RW=True 且 Options 含 ro Options={ev['options']!r}")
-    elif ev["rw"] is not True:
-        bad.append(f"/tmp-kos/evidence 不可写或 RW 缺失: RW={ev['rw']!r} Options={ev['options']!r}")
+    # 必须 RW=True 且 Options 不含 ro; RW 缺失 → 无法判定 → FAIL (B07 round3).
+    if ev["conflict"]:
+        bad.append(f"/tmp-kos/evidence 读写冲突: {ev['conflict']} Options={ev['options']!r}")
+    elif not ev["read_only_known"]:
+        bad.append(f"/tmp-kos/evidence 可写性无法判定: RW 缺失 Options={ev['options']!r}")
+    elif ev["read_only"]:
+        bad.append(f"/tmp-kos/evidence 只读 (应为可写): RW={ev['rw']!r} Options={ev['options']!r}")
     if not os.path.isdir(norm(ev["source"])):
         bad.append(f"/tmp-kos/evidence 源目录不存在: {ev['source']!r}")
 
