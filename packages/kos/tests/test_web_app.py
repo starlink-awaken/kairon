@@ -495,3 +495,154 @@ def test_root_hero_shows_onboarding_chips(monkeypatch, tmp_path: Path):
     for word in ("Principal", "知识管理", "孩子教育", "家庭旅行", "读书方法", "体检报告"):
         assert word in response.text
     assert 'href="/?q=%E5%A4%8F%E6%98%8E%E6%98%9F"' in response.text
+
+
+# ── v2 页面测试 (onto-w2: graph 筛选 / entity 三区 / modeling / donut / 徽章) ──
+
+_FULL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents (doc_id TEXT PRIMARY KEY, title TEXT, zone TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS kos_entities (entity_id TEXT PRIMARY KEY, entity_type TEXT, label TEXT,
+    aliases TEXT, description TEXT, zone TEXT, source TEXT, status TEXT DEFAULT 'active',
+    version INTEGER, confidence REAL, created_at TEXT, updated_at TEXT, metadata TEXT);
+CREATE TABLE IF NOT EXISTS kos_relations (source_id TEXT, relation_type TEXT, target_id TEXT,
+    confidence REAL, source TEXT, updated_at TEXT, predicate TEXT,
+    PRIMARY KEY (source_id, relation_type, target_id));
+CREATE TABLE IF NOT EXISTS kos_entity_docs (entity_id TEXT, doc_id TEXT, relevance REAL DEFAULT 0.5,
+    PRIMARY KEY (entity_id, doc_id));
+CREATE TABLE IF NOT EXISTS kos_ontology_meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def _init_full_db(db_path: Path) -> None:
+    """v2 页面所需真 schema + 种子数据."""
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(_FULL_SCHEMA)
+    rows = [
+        ("P:alice", "Person", "爱丽丝", "测试人物甲", "personal", 0.9),
+        ("P:bob", "Person", "鲍勃", "测试人物乙", "personal", 0.8),
+        ("O:acme", "Organization", "Acme 组织", "测试组织", "bos_registry", 0.7),
+    ]
+    conn.executemany(
+        "INSERT INTO kos_entities (entity_id, entity_type, label, description, zone, confidence) "
+        "VALUES (?, ?, ?, ?, ?, ?)", rows)
+    conn.executemany(
+        "INSERT INTO kos_relations (source_id, relation_type, target_id, predicate) VALUES (?, ?, ?, ?)",
+        [("P:alice", "works_at", "O:acme", "works_at"),
+         ("O:acme", "manages", "P:bob", "manages")])
+    conn.executemany(
+        "INSERT INTO documents (doc_id, title, zone, updated_at) VALUES (?, ?, ?, ?)",
+        [("doc-1", "家书一封", "personal", "2026-12-01T10:00:00"),
+         ("doc-2", "注册台账", "bos_registry", "2026-12-02T11:00:00")])
+    conn.executemany(
+        "INSERT INTO kos_entity_docs (entity_id, doc_id, relevance) VALUES (?, ?, ?)",
+        [("P:alice", "doc-1", 0.9), ("P:alice", "doc-2", 0.5)])
+    conn.execute(
+        "INSERT INTO kos_ontology_meta (key, value) VALUES (?, ?)",
+        ("auto_increment_run_test", '{"entities": 3}'))
+    conn.commit()
+    conn.close()
+
+
+def test_graph_page_renders_svg_and_type_filter(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+
+    r = client.get("/graph")
+    assert r.status_code == 200
+    assert "<svg" in r.text
+    assert "爱丽丝" in r.text
+    assert 'href="/entity/P%3Aalice"' in r.text
+    # id 自洽的关系必须画出连线 (0 连线回归锚点: w3 基线里生产库 0 连线是
+    # 旧关系 slug id 与实体中文 id 悬挂的数据问题, 渲染路径用本断言钉死)
+    assert 'class="grel' in r.text
+
+    r_p = client.get("/graph", params={"type": "Person"})
+    assert r_p.status_code == 200
+    assert "爱丽丝" in r_p.text
+    assert "Acme 组织" not in r_p.text  # Organization 被类型筛选排除
+
+    r_z = client.get("/graph", params={"zone": "bos_registry"})
+    assert r_z.status_code == 200
+    assert "Acme 组织" in r_z.text
+    assert "爱丽丝" not in r_z.text
+
+
+def test_graph_page_limit_param_accepted(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+    for lim in (20, 60, 120, 240, 300):
+        assert client.get("/graph", params={"limit": lim}).status_code == 200
+
+
+def test_entity_page_three_zones_and_404(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+
+    r = client.get("/entity/P:alice")
+    assert r.status_code == 200
+    assert "属 性" in r.text
+    assert "关 系" in r.text
+    assert "works_at" in r.text          # 出向谓词
+    assert 'href="/entity/O%3Aacme"' in r.text  # 关系链到对方实体
+    assert "关 联 文 档" in r.text
+    assert "家书一封" in r.text          # 桥接文档标题
+    assert 'href="/doc/doc-1"' in r.text
+
+    r_in = client.get("/entity/P:bob")
+    assert r_in.status_code == 200
+    assert "manages" in r_in.text        # 入向谓词
+
+    r_404 = client.get("/entity/P:none")
+    assert r_404.status_code == 404
+
+
+def test_modeling_page_renders_tables(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+
+    r = client.get("/modeling")
+    assert r.status_code == 200
+    assert "类 型 系 统" in r.text
+    assert "Person" in r.text
+    assert "谓 词 表" in r.text
+    assert "works_at" in r.text
+    assert "本 体 元 信 息" in r.text
+    assert "auto_increment_run_test" in r.text
+
+
+def test_home_donut_renders_zone_distribution(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "域分布" in r.text
+    assert "donut-legend" in r.text
+    assert "personal" in r.text
+
+
+def test_search_card_structured_badges(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+
+    result = {
+        "doc_id": "doc-1", "title": "家书一封", "zone": "personal",
+        "matched": "正文命中", "source": "hybrid", "_rrf_score": 0.031,
+    }
+    engine = MagicMock()
+    engine.search.return_value = {"results": [result], "count": 1}
+    with patch.dict("sys.modules", {"kos.hybrid_search": MagicMock(HybridSearchEngine=lambda *a, **k: engine)}):
+        client = TestClient(web_app.app)
+        r = client.get("/", params={"q": "家书"})
+
+    assert r.status_code == 200
+    assert "src-badge" in r.text          # 匹配来源徽章
+    assert "zone-badge" in r.text         # zone 徽章
+    assert "score-bar" in r.text          # score 刻度条
+    assert "ent-tag" in r.text            # 关联实体标签
+    assert "爱丽丝" in r.text             # 桥接实体 label

@@ -28,6 +28,14 @@ class AutoBuilder:
 
     BATCH_CONFIDENCE_THRESHOLD = 0.6
 
+    # 关系阈值必须独立于实体阈值, 且 <= 0.48:
+    # _infer_relations 是单文档内两两配对, Pattern 1 (标题实体, conf 0.7) 每文档最多 1 个,
+    # 文档内可达配对只有 Pattern1xPattern2 / Pattern2xPattern2, conf = min(e1,e2)*0.8 = 0.48.
+    # "标题x标题" 的 0.56 上限在单文档配对空间不可达 — 共用 0.6 阈值时规则式关系全滤
+    # (实测零关系入库). 共现派生关系天然弱于实体本身, 放宽到 0.45 放行 0.48 并留浮点余量;
+    # 实体准入 (0.6) 不变.
+    RELATION_CONFIDENCE_THRESHOLD = 0.45
+
     def __init__(self, db_path: str | None = None):
         self.db_path = db_path or get_artifact_path("retrievalDatabase")
         self._conn = None
@@ -62,11 +70,14 @@ class AutoBuilder:
                 # Save results
                 for e in entities:
                     if e["confidence"] >= self.BATCH_CONFIDENCE_THRESHOLD:
+                        # 列名对齐 kos-index.sqlite 实际 schema: zone/source (无 primary_zone/source_file).
+                        # confidence 写表列真实值 (旧写法塞 metadata, 表列吃默认 1.0 语义失真).
                         self.conn.execute(
                             """
                             INSERT OR REPLACE INTO kos_entities
-                            (entity_id, entity_type, label, description, primary_zone, source_file, metadata, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            (entity_id, entity_type, label, description, zone, source,
+                             status, version, confidence, created_at, updated_at, metadata)
+                            VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?, ?, ?, ?)
                         """,
                             (
                                 e["entity_id"],
@@ -75,19 +86,24 @@ class AutoBuilder:
                                 e["description"],
                                 doc["zone"],
                                 e.get("source_doc_id", doc["doc_id"]),
-                                json.dumps({"confidence": e["confidence"], "auto": True}),
+                                e["confidence"],
                                 datetime.now().strftime("%Y%m%d%H%M%S"),
+                                datetime.now().strftime("%Y%m%d%H%M%S"),
+                                json.dumps({"auto": True}),
                             ),
                         )
                         stats["entities"] += 1
 
                 for r in relations:
-                    if r["confidence"] >= self.BATCH_CONFIDENCE_THRESHOLD:
+                    # 阈值用独立常量 RELATION_CONFIDENCE_THRESHOLD (见其注释推导).
+                    # 列名对齐实际 schema: relation_type 为主键列 (NOT NULL, 缺写必炸),
+                    # 来源列是 source (无 source_type), predicate 为冗余列同步写.
+                    if r["confidence"] >= self.RELATION_CONFIDENCE_THRESHOLD:
                         self.conn.execute(
                             """
                             INSERT OR REPLACE INTO kos_relations
-                            (source_id, predicate, target_id, confidence, source_type, updated_at)
-                            VALUES (?, ?, ?, ?, 'auto-build', ?)
+                            (source_id, relation_type, target_id, confidence, source, updated_at, predicate)
+                            VALUES (?, ?, ?, ?, 'auto-build', ?, ?)
                         """,
                             (
                                 r["source"],
@@ -95,6 +111,7 @@ class AutoBuilder:
                                 r["target"],
                                 r["confidence"],
                                 datetime.now().strftime("%Y%m%d%H%M%S"),
+                                r["predicate"],
                             ),
                         )
                         stats["relations"] += 1

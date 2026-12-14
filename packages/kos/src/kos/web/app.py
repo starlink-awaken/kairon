@@ -274,6 +274,9 @@ CSS = """
   --serif:"Noto Serif SC","Songti SC",Georgia,serif;
   --sans:"Noto Sans SC","PingFang SC",-apple-system,sans-serif;
   --mono:"SF Mono",ui-monospace,Menlo,monospace;
+  /* 维度色扩展 (graph v2 / modeling, 2026-12-14): zone 补位与谓词色板。
+     全部为分组维度色, 永不表状态。 */
+  --zone-gec:#8a7a66;--plum:#7a5c8a;--teal:#4a7d7d;
 }
 *{margin:0;padding:0;box-sizing:border-box}
 body{font:14px/1.65 var(--sans);background:var(--paper);color:var(--ink);max-width:1180px;margin:0 auto;padding:0 20px 60px}
@@ -389,6 +392,64 @@ pre.body-text{font:13px/1.75 var(--sans);white-space:pre-wrap;color:var(--ink)}
   .catalog-nav .drawer{margin-left:0;flex-wrap:wrap}
 }
 /* ── 移动端 (≤768px): 单栏 + 目录柜横排 + 图谱横滚 ── */
+/* ── graph v2 (2026-12-14): 筛选排 / 谓词图例 / SVG hover ── */
+.filter-rack{display:flex;flex-direction:column;gap:6px;margin:14px 0 18px}
+.filter-row{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.filter-row .flabel{font-family:var(--serif);font-size:11px;color:var(--ink3);letter-spacing:.14em;margin-right:4px}
+.fchip{font-family:var(--mono);font-size:10.5px;padding:2px 9px;border:1px solid var(--edge);border-radius:2px;color:var(--ink2);background:var(--card)}
+.fchip .n{color:var(--ink3);margin-left:3px}
+.fchip:hover{border-color:var(--seal);color:var(--seal);text-decoration:none}
+.fchip.on{background:var(--ink);border-color:var(--ink);color:var(--card)}
+.fchip.on .n{color:var(--well)}
+.pred-legend{display:flex;flex-wrap:wrap;gap:5px 14px;margin:10px 0 4px;padding:10px 12px;background:var(--card);border:1px solid var(--edge);border-radius:4px}
+.pred-legend .pl{display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:10.5px;color:var(--ink2)}
+.pred-legend .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.gnode circle{transition:transform .15s ease;transform-box:fill-box;transform-origin:center}
+.gnode:hover circle{transform:scale(1.45)}
+.gnode:hover text{fill:var(--ink);font-weight:700}
+.gnode text{font-size:10.5px;fill:var(--ink2)}
+line.grel{stroke-opacity:.3;transition:stroke-opacity .15s,stroke-width .15s}
+line.grel-hit{stroke:transparent;stroke-width:8}
+line.grel-hit:hover+line.grel{stroke-opacity:.95;stroke-width:2}
+/* ── 搜索卡结构化徽章行 (2026-12-14) ── */
+.badge-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 2px}
+.src-badge{font-family:var(--mono);font-size:10.5px;padding:1px 7px;border-radius:2px;border:1px solid var(--edge);color:var(--ink2);background:var(--card)}
+.zone-badge{font-family:var(--mono);font-size:10.5px;padding:1px 7px;border-radius:2px;color:var(--card)}
+.zb-personal{background:var(--seal)}.zb-family{background:var(--moss)}
+.zb-default{background:var(--indigo)}.zb-genesis-engineering-candidate{background:var(--zone-gec)}
+.zb-bos_registry{background:var(--plum)}.zb-mof-ssot{background:var(--teal)}
+.score-bar{display:inline-block;width:64px;height:8px;border:1px solid var(--edge);border-radius:2px;background:repeating-linear-gradient(90deg,var(--well) 0 5px,transparent 5px 6px);vertical-align:middle}
+.score-fill{height:100%;background:var(--seal);opacity:.6}
+.score-num{font-family:var(--mono);font-size:10.5px;color:var(--ink3)}
+.ent-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.ent-tag{font-family:var(--mono);font-size:10.5px;color:var(--indigo);border-bottom:1px dotted var(--indigo)}
+.ent-tag:hover{text-decoration:none;border-bottom-style:solid}
+/* ── entity v2 三区布局 (2026-12-14) ── */
+.tri-zone{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;margin-top:16px}
+.tri-zone .span2{grid-column:1 / -1}
+.kv-table{width:100%;border-collapse:collapse;font-size:13px}
+.kv-table th{font-family:var(--serif);text-align:left;color:var(--ink2);font-weight:600;padding:5px 10px 5px 0;border-bottom:1px solid var(--edge);white-space:nowrap;vertical-align:top}
+.kv-table td{padding:5px 0;border-bottom:1px dashed var(--edge);color:var(--ink)}
+.rel-group{margin:10px 0}
+.rel-group h5{font-family:var(--mono);font-size:11px;color:var(--ink2);letter-spacing:.08em;margin-bottom:4px}
+.rel-line{display:flex;align-items:baseline;gap:6px;font-size:13px;padding:2.5px 0}
+.rel-dir{font-family:var(--mono);font-size:10.5px;color:var(--card);border-radius:2px;padding:0 5px}
+.rel-dir.out{background:var(--indigo)}.rel-dir.in{background:var(--moss)}
+.doc-line{display:flex;align-items:baseline;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px dashed var(--edge)}
+.zdot{width:9px;height:9px;border-radius:50%;flex:none;align-self:center}
+.doc-date{font-family:var(--mono);font-size:10.5px;color:var(--ink3);margin-left:auto;white-space:nowrap}
+/* ── donut 域分布环 (2026-12-14) ── */
+.donut-wrap{display:flex;align-items:center;gap:18px;justify-content:center;margin:18px auto 0;max-width:420px}
+.donut-legend{list-style:none;text-align:left}
+.donut-legend li{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink2);padding:2px 0}
+.donut-legend b{color:var(--ink)}
+.donut-legend .pct{font-family:var(--mono);font-size:11px;color:var(--ink3);margin-left:auto;padding-left:12px}
+/* ── modeling 纸感表格卡 (2026-12-14) ── */
+.paper-table{width:100%;border-collapse:collapse;font-size:13px}
+.paper-table th{font-family:var(--serif);font-size:12px;letter-spacing:.1em;color:var(--ink2);text-align:left;padding:6px 10px;border-bottom:2px solid var(--ink);white-space:nowrap}
+.paper-table td{padding:6px 10px;border-bottom:1px solid var(--edge);vertical-align:top}
+.paper-table td.num,.paper-table th.num{text-align:right;font-family:var(--mono);font-size:12px}
+.paper-table tr:hover td{background:var(--well)}
 @media(max-width:768px){
   body{padding:14px 12px}
   .catalog-nav{padding:12px 2px 10px;gap:12px}
@@ -402,6 +463,7 @@ pre.body-text{font:13px/1.75 var(--sans);white-space:pre-wrap;color:var(--ink)}
   .row{flex-direction:column;gap:8px}
   .row>*{flex:auto}
   .entity-grid{grid-template-columns:1fr}
+  .tri-zone{grid-template-columns:1fr}
   .graph-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .graph-scroll svg{min-width:540px}
 }
@@ -446,6 +508,7 @@ def render(template: str, **ctx) -> str:  # type: ignore[no-untyped-def]
 <a href="/graph" class="tab {"active" if template == "graph" else ""}">图谱</a>
 <a href="/patrol" class="tab {"active" if template == "patrol" else ""}">巡检</a>
 <a href="/context" class="tab {"active" if template == "context" else ""}">上下文</a>
+<a href="/modeling" class="tab {"active" if template == "modeling" else ""}">建模</a>
 <a href="/about" class="tab {"active" if template == "about" else ""}">关于</a>
 </span></nav>"""
     for line in _render_content(template, ctx):  # type: ignore[no-untyped-call, func-returns-value, attr-defined]
@@ -469,6 +532,50 @@ def _render_content(template, ctx) -> Iterator[str]:  # type: ignore[no-untyped-
         yield from _render_about(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
     elif template == "entity":
         yield from _render_entity(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
+    elif template == "modeling":
+        yield from _render_modeling(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
+
+
+_ZONE_BG = {
+    "personal": "var(--seal)", "family": "var(--moss)", "default": "var(--indigo)",
+    "genesis-engineering-candidate": "var(--zone-gec)",
+    "bos_registry": "var(--plum)", "mof-ssot": "var(--teal)",
+}
+
+
+def _zone_bg(z: str, i: int = 0) -> str:
+    """zone → 维度色 (纸感 token; 未知 zone 轮换补位, 永不与状态色混用)."""
+    return _ZONE_BG.get(z, ["var(--plum)", "var(--teal)", "var(--ink2)"][i % 3])
+
+
+def _donut_block(dist: list, title: str) -> str:  # type: ignore[no-untyped-def]
+    """域分布 SVG 环形图: 服务端算弧段, stroke-dasharray 分段, 零 JS."""
+    total = sum(n for _, n in dist) or 1
+    r_, c_ = 48.0, 2 * 3.141592653589793 * 48.0
+    segs, off = [], 0.0
+    for i, (z, n) in enumerate(dist[:8]):
+        frac = n / total
+        segs.append(
+            f'<circle cx="60" cy="60" r="{r_}" fill="none" stroke="{_zone_bg(z, i)}" stroke-width="14" '
+            f'stroke-dasharray="{frac * c_:.1f} {c_:.1f}" stroke-dashoffset="{-off:.1f}" '
+            f'transform="rotate(-90 60 60)"/>')
+        off += frac * c_
+    legend = "".join(
+        f'<li><span class="zdot" style="background:{_zone_bg(z, i)}"></span>'
+        f'<a href="/?zone={quote(str(z))}">{escape(str(z))}</a> <b>{n}</b>'
+        f'<span class="pct">{n * 100 // total}%</span></li>'
+        for i, (z, n) in enumerate(dist[:8])
+    )
+    return (
+        '<div class="donut-wrap">'
+        f'<svg viewBox="0 0 120 120" width="150" height="150" role="img" aria-label="{escape(title)}环形图">'
+        + "".join(segs)
+        + f'<text x="60" y="57" text-anchor="middle" font-size="18" fill="var(--ink)" font-weight="700">{total}</text>'
+        + '<text x="60" y="72" text-anchor="middle" font-size="10.5" fill="var(--ink2)">docs</text>'
+        "</svg>"
+        f'<ul class="donut-legend">{legend}</ul>'
+        "</div>"
+    )
 
 
 def _render_search(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
@@ -484,6 +591,9 @@ def _render_search(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     error = ctx.get("error", "")
     too_long = ctx.get("too_long", False)
     zone_unknown = ctx.get("zone_unknown", False)
+    zone_total = ctx.get("zone_total", [])
+    ent_tags = ctx.get("ent_tags", {})
+    max_score = float(ctx.get("max_score", 0) or 0)
     _ARM = {"keyword": ("关", "arm-keyword"), "semantic": ("语", "arm-semantic"), "graph": ("图", "arm-graph")}
     if not q:
         # hero: 无查询时的门面
@@ -507,6 +617,8 @@ def _render_search(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         for _w, _enc in _ONBOARDING_CHIPS:
             yield f'<a class="chip" href="/?q={_enc}">{_w}</a>'
         yield "</div>"
+        if zone_total:
+            yield _donut_block(zone_total, "域分布")
         return
     yield f'<form method="get" style="margin-bottom:6px"><div class="row">'
     yield f'<input name="q" value="{escape(q)}" autofocus style="flex:3">'
@@ -561,23 +673,46 @@ def _render_search(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield "</div></div>"
         return
     for r in results:
-        z = r.get("zone", "default")
-        src = r.get("source", "keyword")
+        z = str(r.get("zone", "default") or "default")
+        z_cls = re.sub(r"[^a-z0-9_-]", "", z) or "default"
+        src = str(r.get("source", "keyword") or "keyword")
         arm_ch, arm_cls = _ARM.get(src, ("关", "arm-keyword"))
         snippet = (r.get("snippet") or "")[:400].replace("<", "&lt;")
         title = str(r.get("title", ""))[:120].replace("<", "&lt;")
-        yield f'<div class="index-card z-{z}">'
+        doc_href = quote(str(r.get("doc_id", "")), safe="")
+        yield f'<div class="index-card z-{z_cls}">'
         yield '<span class="punch p1" aria-hidden="true"></span><span class="punch p2" aria-hidden="true"></span>'
-        yield f'<span class="arm-badge {arm_cls}" title="检索来源: {src}">{arm_ch}</span>'
-        yield f'<h3 class="card-title"><a href="/doc/{r.get("doc_id", "")}">{title}</a></h3>'
+        yield f'<span class="arm-badge {arm_cls}" title="检索来源: {escape(src)}">{arm_ch}</span>'
+        yield f'<h3 class="card-title"><a href="/doc/{doc_href}">{title}</a></h3>'
         yield '<div class="meta-row">'
         for t in (r.get("kind"), z, r.get("trust_level")):
             if t:
-                yield f'<span class="tag">{t}</span>'
+                yield f'<span class="tag">{escape(str(t))}</span>'
         if r.get("_distance") is not None:
             yield f'<span class="dist">Δ{r["_distance"]:.3f}</span>'
         yield "</div>"
-        yield f'<div class="path">{r.get("canonical_path", "")}</div>'
+        # 结构化徽章行: 来源 / zone / score 刻度条 (12-14 结构化缺口)
+        score = r.get("_rrf_score")
+        yield '<div class="badge-row">'
+        yield f'<span class="src-badge" title="命中来源">{escape(src)}</span>'
+        yield f'<span class="zone-badge zb-{z_cls}" title="所属域">{escape(z)}</span>'
+        if score is not None and max_score > 0:
+            try:
+                sc = max(0.0, float(score) or 0.0)
+                pct = min(100, round(sc / max_score * 100))
+                yield (f'<span class="score-bar" title="相关度 {sc:.3f} / 本页最高 {max_score:.3f}">'
+                       f'<span class="score-fill" style="width:{pct}%"></span></span>'
+                       f'<span class="score-num">{sc:.3f}</span>')
+            except (TypeError, ValueError):
+                pass
+        yield "</div>"
+        tags = ent_tags.get(str(r.get("doc_id", "")), [])[:3]
+        if tags:
+            yield '<div class="ent-tags" title="关联实体">'
+            for eid, lbl in tags:
+                yield f'<a class="ent-tag" href="/entity/{quote(eid, safe="")}">{escape(lbl[:20])}</a>'
+            yield "</div>"
+        yield f'<div class="path">{escape(str(r.get("canonical_path", "")))}</div>'
         if snippet:
             yield f'<div class="snippet">{snippet}</div>'
         yield '<span class="stamp" aria-hidden="true">阅</span>'
@@ -672,7 +807,8 @@ def _render_entity(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     e = ctx.get("entity", {})
     outgoing = ctx.get("outgoing", [])
     incoming = ctx.get("incoming", [])
-    doc_count = ctx.get("doc_count", 0)
+    docs = ctx.get("docs", [])
+    doc_count = ctx.get("doc_count", len(docs))
     if not e:
         yield "<h1>Entity not found</h1>"
         return
@@ -688,49 +824,121 @@ def _render_entity(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     yield '<div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">'
     yield f'<span style="font-size:32px">{type_icon}</span>'
     yield "<div>"
-    yield f'<h1 style="margin:0">{escape(e.get("label", ""))}</h1>'
-    yield f'<span style="color:var(--ink2);font-size:13px">{e.get("entity_type", "")} · {e.get("primary_zone", "")} · {doc_count} docs</span>'
+    yield f'<h1 style="margin:0">{escape(str(e.get("label", "")))}</h1>'
+    yield f'<span style="color:var(--ink2);font-size:13px">{escape(str(e.get("entity_type", "")))} · {escape(str(e.get("primary_zone", "")))} · {doc_count} docs</span>'
     yield "</div></div>"
 
+    # 三区布局: 属性 / 关系(谓词分组双向) / 关联文档 (12-14 结构化缺口)
+    yield '<div class="tri-zone"><div>'
+    # ── 区一: 属性 ──
+    yield '<div class="card" style="padding:14px 16px"><h2 style="margin:0 0 8px">属 性</h2>'
+    yield '<table class="kv-table"><tbody>'
+    for k, v in (("类型", e.get("entity_type")), ("域", e.get("primary_zone")),
+                 ("状态", e.get("status")), ("置信度", e.get("confidence")),
+                 ("更新", e.get("updated_at"))):
+        if v not in (None, ""):
+            yield f'<tr><th>{k}</th><td>{escape(str(v))}</td></tr>'
+    yield "</tbody></table>"
     desc = (e.get("description") or "").strip()
     if desc:
-        yield '<div class="card" style="margin-bottom:16px">'
+        yield '<div style="margin-top:10px;font-size:13px;line-height:1.6;color:var(--ink)">'
         for line in desc.split("\n")[:15]:
             line = line.strip()
             if not line:
                 continue
-            # Make entity references clickable
+            # 实体引用可点 (markdown 链接 → /entity)
             line = re.sub(r"\[person-(\w+)\]\(#person-\w+\)", r'<a href="/entity/P:\1">P:\1</a>', line)
             line = re.sub(r"\[org-(\w+)\]\(#org-\w+\)", r'<a href="/entity/O:\1">O:\1</a>', line)
-            yield f'<p style="margin:4px 0;font-size:13px;line-height:1.6;color:var(--ink)">{line}</p>'
+            yield f'<p style="margin:4px 0">{line}</p>'
         yield "</div>"
+    yield "</div></div>"
 
-    if outgoing:
-        yield "<h2>▸ 对外关系</h2>"
-        yield '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">'
-        for r in outgoing:
-            target = r.get("target_id", "")
-            pred = r.get("predicate", "related_to")
-            # Get target label
-            t_label = _get_entity_label(target)
-            yield f'<a href="/entity/{quote(target)}" class="rel-link"><span class="rel-key">{escape(pred)}</span> → {escape(t_label or target)}</a>'
+    # ── 区二: 关系 (谓词分组, 进/出双向) ──
+    yield "<div>"
+    rel_groups: dict[str, list[tuple[str, str, str]]] = {}
+    for r in outgoing:
+        rel_groups.setdefault(str(r.get("predicate", "rel")), []).append(
+            ("out", str(r.get("target_id", "")), str(r.get("other_label") or r.get("target_id", ""))))
+    for r in incoming:
+        rel_groups.setdefault(str(r.get("predicate", "rel")), []).append(
+            ("in", str(r.get("source_id", "")), str(r.get("other_label") or r.get("source_id", ""))))
+    yield f'<div class="card" style="padding:14px 16px"><h2 style="margin:0 0 8px">关 系 · {len(rel_groups)} 谓词 / {len(outgoing) + len(incoming)} 条</h2>'
+    if not rel_groups:
+        yield '<p class="count-note">孤立实体——尚无任何关系指向或出自它。</p>'
+    for pred in sorted(rel_groups, key=lambda p: p.lower()):
+        items = rel_groups[pred]
+        yield f'<div class="rel-group"><h5>{escape(pred)} · {len(items)}</h5>'
+        for d, oid, olbl in items:
+            cls = "out" if d == "out" else "in"
+            arrow = "→" if d == "out" else "←"
+            yield (f'<div class="rel-line"><span class="rel-dir {cls}">{"出" if d == "out" else "入"}</span>'
+                   f'<a href="/entity/{quote(oid, safe="")}">{escape(olbl)}</a>'
+                   f'<span style="color:var(--ink3)">{arrow}</span></div>')
         yield "</div>"
+    yield "</div></div>"
 
-    if incoming:
-        yield "<h2>▸ 被引用</h2>"
-        yield '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px">'
-        for r in incoming:
-            source = r.get("source_id", "")
-            pred = r.get("predicate", "related_to")
-            s_label = _get_entity_label(source)
-            yield f'<a href="/entity/{quote(source)}" class="rel-link">{escape(s_label or source)} <span class="rel-key">{escape(pred)}</span> →</a>'
-        yield "</div>"
-
-    yield '<p style="margin-top:24px"><a href="/ontology">← Back to Ontology</a></p>'
+    # ── 区三: 关联文档 (kos_entity_docs 桥接) ──
+    yield '<div class="span2">'
+    yield f'<div class="card" style="padding:14px 16px"><h2 style="margin:0 0 8px">关 联 文 档 · {len(docs)}</h2>'
+    if not docs:
+        yield '<p class="count-note">该实体尚未桥接到任何文档。</p>'
+    else:
+        for d in docs:
+            z = str(d.get("zone", "default") or "default")
+            dt = str(d.get("updated_at", "") or "")[:10]
+            yield (f'<div class="doc-line"><span class="zdot" style="background:{_zone_bg(z)}" title="{escape(z)}"></span>'
+                   f'<a href="/doc/{quote(str(d.get("doc_id", "")), safe="")}">{escape(str(d.get("title", ""))[:80])}</a>'
+                   f'<span class="doc-date">{dt}</span></div>')
+    yield "</div></div></div>"
+    yield '<p style="margin-top:18px"><a href="/graph">← 图谱</a> · <a href="/modeling">← 建模</a> · <a href="/">检索</a></p>'
 
 
 # Cache for entity labels (in-memory, resets on server restart)
 _entity_label_cache: dict[str, str] = {}
+
+
+def _render_modeling(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
+    type_rows = ctx.get("type_rows", [])
+    pred_rows = ctx.get("pred_rows", [])
+    meta_rows = ctx.get("meta_rows", [])
+    yield "<h1>🏛 本体建模</h1>"
+    yield '<p class="count-note">类型系统 · 谓词表 · 本体元信息 —— 全部来自库内实时聚合, 只读浏览</p>'
+    if not type_rows and not pred_rows:
+        yield '<div class="card" style="padding:24px;text-align:center">'
+        yield "<h3>本体尚为空白</h3>"
+        yield '<p class="count-note">kos_entities / kos_relations 无数据 —— 先运行增量或导入脚本。</p>'
+        yield "</div>"
+        return
+    # ── 类型系统 ──
+    yield '<div class="card" style="padding:14px 16px;margin-bottom:16px">'
+    yield f'<h2 style="margin:0 0 8px">类 型 系 统 · {len(type_rows)} 类</h2>'
+    yield '<table class="paper-table"><thead><tr><th>entity_type</th><th class="num">实例数</th><th>示例实体</th></tr></thead><tbody>'
+    for row in type_rows:
+        ex = " · ".join(
+            f'<a href="/entity/{quote(eid, safe="")}">{escape(str(lbl))}</a>'
+            for lbl, eid in row.get("examples", []))
+        yield (f'<tr><td>{escape(str(row.get("type", "")))}</td>'
+               f'<td class="num">{int(row.get("count", 0))}</td><td>{ex}</td></tr>')
+    yield "</tbody></table></div>"
+    # ── 谓词表 ──
+    n_total = pred_rows[0].get("n_total", len(pred_rows)) if pred_rows else 0
+    yield '<div class="card" style="padding:14px 16px;margin-bottom:16px">'
+    yield f'<h2 style="margin:0 0 8px">谓 词 表 · {n_total} 种</h2>'
+    yield '<table class="paper-table"><thead><tr><th>predicate</th><th class="num">使用次数</th><th>示例对</th></tr></thead><tbody>'
+    for row in pred_rows:
+        yield (f'<tr><td>{escape(str(row.get("pred", "")))}</td>'
+               f'<td class="num">{int(row.get("count", 0))}</td>'
+               f'<td>{escape(str(row.get("ex_s", "")))} <span style="color:var(--seal)">→</span> {escape(str(row.get("ex_t", "")))}</td></tr>')
+    yield "</tbody></table></div>"
+    # ── 本体元信息 ──
+    if meta_rows:
+        yield '<div class="card" style="padding:14px 16px">'
+        yield f'<h2 style="margin:0 0 8px">本 体 元 信 息 · {len(meta_rows)}</h2>'
+        yield '<table class="kv-table"><tbody>'
+        for k, v in meta_rows:
+            v_show = v if len(v) <= 300 else v[:300] + "…"
+            yield f'<tr><th>{escape(k)}</th><td><code style="font-size:11px;word-break:break-all">{escape(v_show)}</code></td></tr>'
+        yield "</tbody></table></div>"
 
 
 def _get_entity_label(entity_id: str) -> str:
@@ -777,10 +985,18 @@ async def search_page(q: str = "", zone: str = "", limit: int = 20) -> Any:
             conn.close()
     zone_unknown = bool(zone and zones and zone not in zones)
     total, popular, related, zone_dist = 0, [], [], {}
+    zone_total: list[tuple[str, int]] = []
+    ent_tags: dict[str, list[tuple[str, str]]] = {}
+    max_score = 0.0
     conn = None
     try:
         conn = _db_conn()
         total = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        try:
+            zone_total = [(str(r[0]), int(r[1])) for r in conn.execute(
+                "SELECT zone, COUNT(*) FROM documents WHERE zone IS NOT NULL AND zone != '' GROUP BY zone ORDER BY 2 DESC, 1").fetchall()]
+        except Exception:
+            zone_total = []
         try:
             from kos.memory_tier import MemoryTier
             popular = MemoryTier().get_popular(limit=10)
@@ -803,9 +1019,32 @@ async def search_page(q: str = "", zone: str = "", limit: int = 20) -> Any:
     finally:
         if conn is not None:
             conn.close()
+    # 实体标签: 搜索结果卡 ↔ 实体桥 (一次 IN 查询, 每卡最多 3 个)
+    if results:
+        conn = None
+        try:
+            conn = _db_conn()
+            doc_ids = [str(r.get("doc_id", "")) for r in results if r.get("doc_id")]
+            if doc_ids:
+                ph = ",".join("?" * len(doc_ids))
+                for eid, lbl, did in conn.execute(
+                    "SELECT ed.entity_id, e.label, ed.doc_id FROM kos_entity_docs ed "
+                    f"JOIN kos_entities e ON e.entity_id = ed.entity_id WHERE ed.doc_id IN ({ph}) "
+                    "ORDER BY ed.relevance DESC, e.label", doc_ids):
+                    ent_tags.setdefault(str(did), []).append((str(eid), str(lbl)))
+        except Exception:
+            ent_tags = {}
+        finally:
+            if conn is not None:
+                conn.close()
+    try:
+        max_score = max((float(r.get("_rrf_score") or 0) or 0) for r in results) if results else 0.0
+    except (TypeError, ValueError):
+        max_score = 0.0
     ctx = {"q": q, "zone": zone, "results": results, "count": count, "zones": zones,
            "total": total, "popular": popular, "related": related, "zone_dist": zone_dist,
-           "error": error, "zone_unknown": zone_unknown}
+           "error": error, "zone_unknown": zone_unknown, "zone_total": zone_total,
+           "ent_tags": ent_tags, "max_score": max_score}
     return render("search", **ctx)
 
 
@@ -823,33 +1062,77 @@ def _db_conn() -> sqlite3.Connection:
 
 
 @app.get("/graph", response_class=HTMLResponse, response_model=None)
-async def graph_page(q: str = "") -> Any:
-    """图谱页 — 实体同心环 SVG + 类型卡阵 (12-14 UI 产品化: /ontology 升级迁入)."""
+async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 120) -> Any:
+    """图谱页 v2 — 类型/zone 双维筛选 + 谓词着色 + hover 高亮 (12-14 可视化缺口修复)."""
     conn = None
     entities: list[dict[str, Any]] = []
     relations: list[dict[str, Any]] = []
+    type_counts: list[tuple[str, int]] = []
+    zone_counts: list[tuple[str, int]] = []
+    total_matched = 0
     try:
         conn = _db_conn()
+        # 筛选排计数 (全局分布, 不受当前筛选影响)
+        type_counts = [(str(r[0]), int(r[1])) for r in conn.execute(
+            "SELECT entity_type, COUNT(*) FROM kos_entities GROUP BY entity_type ORDER BY 2 DESC, 1").fetchall()]
+        zone_counts = [(str(r[0]), int(r[1])) for r in conn.execute(
+            "SELECT zone, COUNT(*) FROM kos_entities WHERE zone IS NOT NULL AND zone != '' GROUP BY zone ORDER BY 2 DESC, 1").fetchall()]
         sql = """SELECT e.entity_id, e.label, e.entity_type, e.description, e.zone AS primary_zone,
                         (SELECT COUNT(*) FROM kos_relations r WHERE r.source_id=e.entity_id OR r.target_id=e.entity_id) rel_total
                  FROM kos_entities e"""
-        params: tuple = ()
+        conds: list[str] = []
+        params: list[Any] = []
         if q:
-            sql += " WHERE e.label LIKE ? OR e.description LIKE ?"
-            params = (f"%{q}%", f"%{q}%")
-        sql += " ORDER BY rel_total DESC, e.label LIMIT 500"
+            conds.append("(e.label LIKE ? OR e.description LIKE ?)")
+            params += [f"%{q}%", f"%{q}%"]
+        if type:
+            conds.append("e.entity_type = ?")
+            params.append(type)
+        if zone:
+            conds.append("e.zone = ?")
+            params.append(zone)
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+            total_matched = int(conn.execute(
+                "SELECT COUNT(*) FROM kos_entities e WHERE " + " AND ".join(conds), params).fetchone()[0])
+        else:
+            total_matched = int(conn.execute("SELECT COUNT(*) FROM kos_entities").fetchone()[0])
+        sql += " ORDER BY rel_total DESC, e.label LIMIT ?"
+        params.append(max(20, min(limit, 300)))
         entities = [dict(r) for r in conn.execute(sql, params).fetchall()]
-        relations = [dict(r) for r in conn.execute(
-            "SELECT source_id, target_id, predicate FROM kos_relations LIMIT 400").fetchall()]
+        relations = []
+        if entities:
+            ids = [e["entity_id"] for e in entities]
+            ph = ",".join("?" * len(ids))
+            relations = [dict(r) for r in conn.execute(
+                "SELECT source_id, target_id, COALESCE(NULLIF(predicate,''), relation_type, 'rel') AS predicate "
+                f"FROM kos_relations WHERE source_id IN ({ph}) AND target_id IN ({ph})", ids + ids).fetchall()]
     except Exception:
-        entities, relations = [], []
+        entities, relations, type_counts, zone_counts, total_matched = [], [], [], [], 0
     finally:
         if conn is not None:
             conn.close()
-    # SVG 同心环: 类型分环, 关系画线 (服务端算坐标, 无 JS)
+    # SVG 同心环: 类型分环, 关系按谓词着色, hover 放大节点/亮线 (服务端算坐标, 零 JS)
     import math
     TYPE_RING = {"Person": 1, "Organization": 1, "Project": 2, "Concept": 2, "Event": 3, "Document": 3}
-    ZONE_COLOR = {"personal": "var(--seal)", "family": "var(--moss)", "default": "var(--indigo)", "genesis-engineering-candidate": "#8a7a66"}
+    ZONE_COLOR = {"personal": "var(--seal)", "family": "var(--moss)", "default": "var(--indigo)",
+                  "genesis-engineering-candidate": "var(--zone-gec)",
+                  "bos_registry": "var(--plum)", "mof-ssot": "var(--teal)"}
+    _ZONE_FALLBACK = ["var(--plum)", "var(--teal)", "var(--ink2)"]
+    _PRED_PALETTE = ["var(--indigo)", "var(--seal)", "var(--moss)", "var(--amber)",
+                     "var(--plum)", "var(--teal)", "var(--zone-gec)", "var(--ink2)"]
+    # 谓词色: 画布内使用次数 top8 分维度色, 其余归 --ink3
+    pred_counts: dict[str, int] = {}
+    for rel in relations:
+        p = str(rel.get("predicate", "rel"))
+        pred_counts[p] = pred_counts.get(p, 0) + 1
+    top_preds = sorted(pred_counts, key=lambda p: (-pred_counts[p], p))[:8]
+    pred_color: dict[str, str] = {p: _PRED_PALETTE[i] for i, p in enumerate(top_preds)}
+    pred_legend = [(p, pred_counts[p], pred_color.get(p, "var(--ink3)"))
+                   for p in sorted(pred_counts, key=lambda p: (-pred_counts[p], p))]
+    # 未知 zone 补位色 (维度色轮换, 不与状态色混用)
+    for i, z in enumerate(sorted({z for z, _ in zone_counts} - set(ZONE_COLOR))):
+        ZONE_COLOR[z] = _ZONE_FALLBACK[i % len(_ZONE_FALLBACK)]
     by_id: dict[str, tuple[float, float, str]] = {}
     ring_counts: dict[int, int] = {}
     for e in entities:
@@ -871,19 +1154,28 @@ async def graph_page(q: str = "") -> Any:
     svg: list[str] = ['<svg viewBox="0 0 600 600" style="width:100%;max-width:640px;background:var(--card);border:1px solid var(--edge);border-radius:4px" role="img" aria-label="知识图谱">']
     for r_ in (1, 2, 3):
         svg.append(f'<circle cx="300" cy="300" r="{90 + r_ * 78}" fill="none" stroke="var(--edge)" stroke-dasharray="2 4"/>')
-    idset = set(by_id)
     for rel in relations:
         a = by_id.get(rel.get("source_id", ""))
         b = by_id.get(rel.get("target_id", ""))
         if a and b:
-            svg.append(f'<line x1="{a[0]:.0f}" y1="{a[1]:.0f}" x2="{b[0]:.0f}" y2="{b[1]:.0f}" stroke="var(--indigo)" stroke-opacity=".35" stroke-width="1"/>')
+            p = str(rel.get("predicate", "rel"))
+            col = pred_color.get(p, "var(--ink3)")
+            seg = f'x1="{a[0]:.0f}" y1="{a[1]:.0f}" x2="{b[0]:.0f}" y2="{b[1]:.0f}"'
+            # 双线: 透明粗线捕获 hover, 兄弟选择器点亮可见线 (零 JS)
+            svg.append(f'<line class="grel-hit" {seg}/><line class="grel" {seg} stroke="{col}"/>')
     for e in entities:
-        col = ZONE_COLOR.get(e.get("primary_zone", "default"), "#3d5a80")
-        lbl = str(e.get("label", ""))[:10].replace("<", "&lt;")
-        svg.append(f'<circle cx="{e["_x"]}" cy="{e["_y"]}" r="{4 + min(e.get("rel_total", 0), 6)}" fill="{col}" fill-opacity=".85"/>')
-        svg.append(f'<text x="{e["_x"] + 7}" y="{e["_y"] + 3}" font-size="9" fill="#6b6357">{lbl}</text>')
+        col = ZONE_COLOR.get(e.get("primary_zone", "default"), "var(--indigo)")
+        lbl = str(e.get("label", ""))[:10].replace("<", "&lt;").replace("&", "&amp;")
+        href = quote(str(e["entity_id"]), safe="")
+        nr = 4 + min(int(e.get("rel_total", 0) or 0), 6)
+        svg.append(f'<a class="gnode" href="/entity/{href}">'
+                   f'<circle cx="{e["_x"]}" cy="{e["_y"]}" r="{nr}" fill="{col}" fill-opacity=".85">'
+                   f'<title>{escape(str(e.get("label", "")))}</title></circle>'
+                   f'<text x="{e["_x"] + 7}" y="{e["_y"] + 3}" font-size="10.5">{lbl}</text></a>')
     svg.append("</svg>")
-    ctx = {"entities": entities, "q": q, "svg": "".join(svg)}
+    ctx = {"entities": entities, "q": q, "svg": "".join(svg), "type": type, "zone": zone,
+           "limit": max(20, min(limit, 300)), "type_counts": type_counts, "zone_counts": zone_counts,
+           "total_matched": total_matched, "pred_legend": pred_legend}
     return render("graph", **ctx)
 
 
@@ -991,27 +1283,82 @@ async def ontology_page(q: str = "") -> Any:
 
 @app.get("/entity/{entity_id}", response_class=HTMLResponse, response_model=None)
 async def entity_page(entity_id: str) -> Any:
-    """Entity detail — 2026-12-14 UI 产品化 (原路由缺失)."""
+    """Entity detail v2 — 三区布局: 属性/关系(谓词分组双向)/关联文档 (12-14 结构化缺口)."""
     conn = None
     try:
         conn = _db_conn()
-        row = conn.execute("SELECT * FROM kos_entities WHERE entity_id=?", (entity_id,)).fetchone()
+        row = conn.execute(
+            "SELECT entity_id, label, entity_type, description, zone AS primary_zone, status, confidence, updated_at "
+            "FROM kos_entities WHERE entity_id=?", (entity_id,)).fetchone()
         entity = dict(row) if row else {}
         outgoing = [dict(r) for r in conn.execute(
-            "SELECT target_id, predicate FROM kos_relations WHERE source_id=?", (entity_id,)).fetchall()]
+            "SELECT r.target_id, COALESCE(NULLIF(r.predicate,''), r.relation_type, 'rel') AS predicate, "
+            "te.label AS other_label, te.entity_type AS other_type "
+            "FROM kos_relations r LEFT JOIN kos_entities te ON te.entity_id = r.target_id "
+            "WHERE r.source_id=? ORDER BY predicate, te.label", (entity_id,)).fetchall()]
         incoming = [dict(r) for r in conn.execute(
-            "SELECT source_id, predicate FROM kos_relations WHERE target_id=?", (entity_id,)).fetchall()]
-        doc_count = conn.execute(
-            "SELECT COUNT(*) FROM kos_entity_docs WHERE entity_id=?", (entity_id,)).fetchone()[0]
+            "SELECT r.source_id, COALESCE(NULLIF(r.predicate,''), r.relation_type, 'rel') AS predicate, "
+            "te.label AS other_label, te.entity_type AS other_type "
+            "FROM kos_relations r LEFT JOIN kos_entities te ON te.entity_id = r.source_id "
+            "WHERE r.target_id=? ORDER BY predicate, te.label", (entity_id,)).fetchall()]
+        docs = [dict(r) for r in conn.execute(
+            "SELECT d.doc_id, d.title, d.zone, d.updated_at, ed.relevance "
+            "FROM kos_entity_docs ed JOIN documents d ON d.doc_id = ed.doc_id "
+            "WHERE ed.entity_id=? ORDER BY ed.relevance DESC, d.updated_at DESC LIMIT 50",
+            (entity_id,)).fetchall()]
     except Exception:
-        entity, outgoing, incoming, doc_count = {}, [], [], 0
+        entity, outgoing, incoming, docs = {}, [], [], []
     finally:
         if conn is not None:
             conn.close()
     if not entity:
         # 与 /doc 对齐: 不存在 → 404 (而非 200 空卡)
         return HTMLResponse("<h1>Entity not found</h1>", status_code=404)
-    return render("entity", entity=entity, outgoing=outgoing, incoming=incoming, doc_count=doc_count)
+    return render("entity", entity=entity, outgoing=outgoing, incoming=incoming,
+                  docs=docs, doc_count=len(docs))
+
+
+@app.get("/modeling", response_class=HTMLResponse, response_model=None)
+async def modeling_page() -> Any:
+    """建模页 — 本体结构浏览: 类型系统 / 谓词表 / 本体元信息 (12-14 建模与本体缺口)."""
+    conn = None
+    type_rows: list[dict[str, Any]] = []
+    pred_rows: list[dict[str, Any]] = []
+    meta_rows: list[tuple[str, str]] = []
+    try:
+        conn = _db_conn()
+        # 类型系统: 每类实例数 + 置信度 top3 示例实体
+        for t, n in conn.execute(
+                "SELECT entity_type, COUNT(*) FROM kos_entities GROUP BY entity_type ORDER BY 2 DESC, 1").fetchall():
+            examples = [(r[0], r[1]) for r in conn.execute(
+                "SELECT label, entity_id FROM kos_entities WHERE entity_type=? "
+                "ORDER BY confidence DESC, label LIMIT 3", (t,)).fetchall()]
+            type_rows.append({"type": str(t), "count": int(n), "examples": examples})
+        # 谓词表: 全量关系拉内存按谓词分组 (含示例对 label)
+        label_by_id: dict[str, str] = {r[0]: r[1] for r in conn.execute(
+            "SELECT entity_id, label FROM kos_entities").fetchall()}
+        pred_map: dict[str, list[tuple[str, str]]] = {}
+        for sid, tid, pred in conn.execute(
+                "SELECT source_id, target_id, COALESCE(NULLIF(predicate,''), relation_type, 'rel') "
+                "FROM kos_relations").fetchall():
+            pred_map.setdefault(str(pred), []).append((str(sid), str(tid)))
+        for p, pairs in pred_map.items():
+            s, t = pairs[0]
+            pred_rows.append({"pred": p, "count": len(pairs), "n_total": len(pred_map),
+                              "ex_s": label_by_id.get(s, s), "ex_t": label_by_id.get(t, t)})
+        pred_rows.sort(key=lambda x: (-x["count"], x["pred"]))
+        # 本体元信息 (w1 增量回执等)
+        try:
+            meta_rows = [(str(r[0]), str(r[1] or "")) for r in conn.execute(
+                "SELECT key, value FROM kos_ontology_meta ORDER BY key").fetchall()]
+        except Exception:
+            meta_rows = []
+    except Exception:
+        type_rows, pred_rows, meta_rows = [], [], []
+    finally:
+        if conn is not None:
+            conn.close()
+    return render("modeling", type_rows=type_rows, pred_rows=pred_rows, meta_rows=meta_rows)
 
 
 @app.get("/doc/{doc_id}", response_class=HTMLResponse, response_model=None)
@@ -1054,22 +1401,85 @@ async def doc_page(doc_id: str) -> Any:
     return HTMLResponse(render_raw("📄 " + yield_title, "".join(out)))
 
 
+def _gfilter_url(q: str, typ: str, zn: str, lim: int, **ov: Any) -> str:
+    """graph 筛选链接: 保留其余维度, 单维切换 (URL 参数全 quote, 防 XSS 注入)."""
+    parts: list[str] = []
+    _q = str(ov.get("q", q))
+    _t = str(ov.get("type", typ))
+    _z = str(ov.get("zone", zn))
+    _l = int(ov.get("limit", lim) or 120)
+    if _q:
+        parts.append("q=" + quote(_q))
+    if _t:
+        parts.append("type=" + quote(_t))
+    if _z:
+        parts.append("zone=" + quote(_z))
+    parts.append(f"limit={max(20, min(_l, 300))}")
+    return "/graph?" + "&".join(parts)
+
+
 def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     entities = ctx.get("entities", [])
     q = ctx.get("q", "")
+    typ = str(ctx.get("type", "") or "")
+    zone = str(ctx.get("zone", "") or "")
+    limit = int(ctx.get("limit", 120) or 120)
+    type_counts = ctx.get("type_counts", [])
+    zone_counts = ctx.get("zone_counts", [])
+    total_matched = int(ctx.get("total_matched", 0) or 0)
+    pred_legend = ctx.get("pred_legend", [])
     yield "<h1>🕸 知识图谱</h1>"
     yield '<form method="get"><div class="row">'
+    if typ:
+        yield f'<input type="hidden" name="type" value="{escape(typ)}">'
+    if zone:
+        yield f'<input type="hidden" name="zone" value="{escape(zone)}">'
+    yield f'<input type="hidden" name="limit" value="{limit}">'
     yield f'<input name="q" value="{escape(q)}" placeholder="过滤实体…" autofocus>'
     yield '<button type="submit">过滤</button></div></form>'
-    yield f'<p class="count-note">{len(entities)} 实体 · 同心环 = 实体类型 · 点大小 = 关联度</p>'
+    # 筛选排: 类型 / zone 双维 + 容量档位 (链接即状态, 零 JS)
+    if type_counts:
+        yield '<div class="filter-rack"><div class="filter-row"><span class="flabel">类型</span>'
+        on = "on" if not typ else ""
+        yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, type="")}">全部</a>'
+        for t, n in type_counts:
+            on = "on" if t == typ else ""
+            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, type=t)}">{escape(t)}<span class="n">{n}</span></a>'
+        yield "</div>"
+        if zone_counts:
+            yield '<div class="filter-row"><span class="flabel">域</span>'
+            on = "on" if not zone else ""
+            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, zone="")}">全部</a>'
+            for z, n in zone_counts:
+                on = "on" if z == zone else ""
+                yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, zone=z)}">{escape(z)}<span class="n">{n}</span></a>'
+            yield "</div>"
+        yield '<div class="filter-row"><span class="flabel">容量</span>'
+        for cap in (60, 120, 240):
+            on = "on" if cap == limit else ""
+            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, limit=cap)}">{cap}</a>'
+        yield f'<span class="count-note" style="margin-left:8px">匹配 {total_matched} 实体 · 画布 {len(entities)}</span></div></div>'
+    else:
+        yield f'<p class="count-note">{len(entities)} 实体 · 同心环 = 实体类型 · 点大小 = 关联度</p>'
     if not entities:
-        # 图谱空态 (文案取自 docs/onboarding-content.md)
-        yield '<div class="state-card"><span class="state-stamp" aria-hidden="true">空</span>'
-        yield '<h3 class="state-title">这里还没有可检索的文档</h3>'
-        yield '<p class="state-body">把要检索的目录配进 zone（<code class="cmd">kos init</code> 交互式向导），索引器 300 秒内会追上第一批文件。</p></div>'
+        if q or typ or zone:
+            yield '<div class="state-card"><span class="state-stamp" aria-hidden="true">空</span>'
+            yield '<h3 class="state-title">该筛选无命中实体</h3>'
+            yield f'<p class="state-body">当前条件（{escape(typ or "全部类型")} × {escape(zone or "全部域")}{" × " + escape(q[:24]) if q else ""}）没有匹配，放开一维再试。</p></div>'
+        else:
+            # 图谱空态 (文案取自 docs/onboarding-content.md)
+            yield '<div class="state-card"><span class="state-stamp" aria-hidden="true">空</span>'
+            yield '<h3 class="state-title">这里还没有可检索的文档</h3>'
+            yield '<p class="state-body">把要检索的目录配进 zone（<code class="cmd">kos init</code> 交互式向导），索引器 300 秒内会追上第一批文件。</p></div>'
         return
     if ctx.get("svg"):
         yield '<div class="graph-scroll">' + ctx["svg"] + "</div>"
+        yield '<p class="count-note">同心环 = 实体类型 · 点大小 = 关联度 · 线色 = 谓词 · 悬停放大节点 / 亮线 · 点击节点进实体页</p>'
+    if pred_legend:
+        yield '<div class="pred-legend">'
+        for p, n, col in pred_legend:
+            yield f'<span class="pl"><span class="dot" style="background:{col}"></span>{escape(str(p))} <span class="n">{n}</span></span>'
+        yield "</div>"
     type_order = ["Person", "Organization", "Project", "Concept", "Event", "Document"]
     icons = {"Person": "👤", "Organization": "🏢", "Project": "📋", "Concept": "💡", "Event": "📅", "Document": "📄"}
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -1084,12 +1494,13 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield f'<details open><summary>{icon} {t} <span class="count-note">{len(items)} 实体 · {rel_n} 带关系</span></summary>'
         yield '<div class="entity-grid">'
         for e in items:
-            desc = (e.get("description") or "").replace("\n", " ")[:60]
-            yield f'<a href="/entity/{e["entity_id"]}" class="entity-card" style="text-decoration:none">'
-            yield f'<div class="ename">{icon} {e["label"]}</div>'
+            desc = escape((e.get("description") or "").replace("\n", " "))[:60]
+            href = quote(str(e["entity_id"]), safe="")
+            yield f'<a href="/entity/{href}" class="entity-card" style="text-decoration:none">'
+            yield f'<div class="ename">{icon} {escape(str(e["label"]))}</div>'
             if desc and t != "Document":
                 yield f'<div class="edesc">{desc}</div>'
-            yield f'<div class="emeta">{e.get("primary_zone", "")} · {e.get("rel_total", 0)} 关系</div>'
+            yield f'<div class="emeta">{escape(str(e.get("primary_zone", "")))} · {e.get("rel_total", 0)} 关系</div>'
             yield "</a>"
         yield "</div></details>"
 
