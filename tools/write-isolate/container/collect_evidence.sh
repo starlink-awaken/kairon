@@ -37,6 +37,10 @@
 # B07 round3 整改 (2026-12-14, 只收紧不放宽):
 #   C1 双向冲突与未知一律 FAIL: RW=True+ro、RW=False+rw、RW 缺失(带 ro/rw)
 #      均为冲突/无法判定; 仅 RW=False(无 rw) 判只读、RW=True(无 ro) 判可写.
+#
+# B07 round4 整改 (2026-12-14, 只收紧不放宽):
+#   E1 RW 必须是真布尔: 只用 isinstance(rw, bool) / is 判定; JSON 数字 0/1、
+#      字符串 "true" 等一律判「RW 类型非布尔」FAIL (0 == False、1 == True 不得放行).
 # ============================================================================
 set -euo pipefail
 
@@ -113,12 +117,14 @@ for m in mounts:
     ro_opt = "ro" in opts
     rw_opt = "rw" in opts
     # 只读性的可信来源是 RW (podman 6.2.1 口径); Options 仅作一致性核对.
-    # B07 round3: 双向冲突与未知一律 FAIL ——
-    #   RW=True  + ro            → 冲突 (不得以 ro 抵消 RW)
-    #   RW=False + rw            → 冲突 (不得以 rw 抵消 RW)
-    #   RW 缺失  (+/- ro/rw)     → 无法判定
+    # B07 round3: 双向冲突与未知一律 FAIL.
+    # B07 round4: RW 必须是真布尔 —— JSON 0/1 在 Python 里 == False/True,
+    #   用 ==/in 判会误放行 (判定书反例: RW=0 被当可写). 这里只用 is / isinstance.
+    rw_is_bool = isinstance(rw, bool)
     conflict = None
-    if rw is True and ro_opt:
+    if rw is not None and not rw_is_bool:
+        conflict = f"RW 类型非布尔: {rw!r} (type={type(rw).__name__})"
+    elif rw is True and ro_opt:
         conflict = "RW=True 且 Options 含 ro"
     elif rw is False and rw_opt:
         conflict = "RW=False 且 Options 含 rw"
@@ -129,10 +135,11 @@ for m in mounts:
         "type": m.get("Type", ""),
         "source": m.get("Source", "") or "",
         "rw": rw,
+        "rw_type": type(rw).__name__,
         "ro_option": ro_opt,
         "rw_option": rw_opt,
-        "read_only": (True if rw is False else (False if rw is True else None)),
-        "read_only_known": rw in (True, False),
+        "read_only": (not rw) if rw_is_bool else None,
+        "read_only_known": rw_is_bool,
         "conflict": conflict,
         "options": opts,
     })
