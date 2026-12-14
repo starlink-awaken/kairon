@@ -37,6 +37,7 @@
 | `q` | string | 与 `query` 二选一 | — | 检索词 |
 | `query` | string | 与 `q` 二选一 | — | `q` 的别名 |
 | `mode` | string | 否 | `hybrid` | 检索模式 |
+| `zone` | string | 否 | — | 域过滤：未知域 422；已知域结果后过滤（与页面同口径，召回可能少于 limit） |
 | `limit` | int | 否 | `10` | 返回条数上限 |
 
 **响应 200**
@@ -71,6 +72,7 @@
 |---|---|---|
 | 422 | `q` 与 `query` 均缺失 | 数组信封：`{"detail": [{"type": "value_error", "loc": ["query", "q"], "msg": "q or query is required", "input": null}]}` |
 | 422 | `q` 超过 200 字符 | 数组信封（msg: `q too long: max 200 chars`）。`q`/`query` 长度上限 200 字符，页面与 API 同门 |
+| 422 | `zone` 不是已知域 | 数组信封（msg: `unknown zone: <值>; valid: [...]`，param=zone） |
 | 500 | 检索引擎内部异常 | `{"error": "<异常消息>"}` |
 
 ```bash

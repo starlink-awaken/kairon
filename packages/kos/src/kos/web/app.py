@@ -96,6 +96,7 @@ async def api_search(
     query: str | None = Query(None, alias="query"),
     mode: str = "hybrid",
     limit: int = 10,
+    zone: str = "",
 ):
     q = q or query
     if not q:
@@ -106,6 +107,22 @@ async def api_search(
         from fastapi import HTTPException
 
         raise HTTPException(status_code=422, detail=_vdetail("q too long: max 200 chars"))
+    if zone:
+        # 未知域直接 422 (页面侧已有琥珀提示, API 侧显式报错)
+        try:
+            conn = _db_conn()
+            try:
+                known = {r[0] for r in conn.execute("SELECT DISTINCT zone FROM documents").fetchall()}
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001
+            known = set()
+        if known and zone not in known:
+            from fastapi import HTTPException
+
+            raise HTTPException(
+                status_code=422,
+                detail=_vdetail(f"unknown zone: {zone}; valid: {sorted(known)}", param="zone"))
     """Search knowledge base. Used by cockpit proxy and other integrations."""
     try:
         from kos.hybrid_search import HybridSearchEngine
@@ -113,6 +130,10 @@ async def api_search(
         engine = HybridSearchEngine()
         result = engine.search(q, mode=mode, limit=limit)
         engine.close()
+        if zone:
+            # 与页面同口径: 结果后过滤 (先取 limit 再滤, 召回可能少于 limit)
+            result["results"] = [r for r in result.get("results", []) if r.get("zone") == zone]
+            result["count"] = len(result["results"])
         _meter("kos.search_knowledge", q, result)
         try:  # 记忆闭环 (INC: record_search 生产零调用 → 主链接入)
             from kos.memory_tier import MemoryTier

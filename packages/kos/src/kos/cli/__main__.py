@@ -663,6 +663,11 @@ def main() -> None:
 
     # monitor
     p_monitor = sub.add_parser("monitor", help="System monitoring and health checks")
+
+    # snapshot
+    p_snapshot = sub.add_parser("snapshot", help="KOS_HOME 一致性快照 (sqlite 热备 + vectors)")
+    p_snapshot.add_argument("--keep", type=int, default=5, help="滚动保留的快照数 (默认 5)")
+    p_snapshot.add_argument("--json", action="store_true", help="JSON 格式输出")
     p_monitor.add_argument(
         "action",
         choices=["health", "quality", "performance", "full"],
@@ -1032,6 +1037,18 @@ def main() -> None:
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return
+    elif args.command == "snapshot":
+        from kos.commands.snapshot import snapshot_command
+
+        snap = snapshot_command(keep=args.keep)
+        if getattr(args, "json", False):
+            print(json.dumps(snap, ensure_ascii=False, indent=2))
+        else:
+            print(f"快照目录: {snap['snapshot']}")
+            for k, v in snap["items"].items():
+                print(f"  {k}: {v / 1024 / 1024:.1f} MB" if v > 1024 * 1024 else f"  {k}: {v} B")
+            if snap["pruned"]:
+                print(f"已清理旧快照: {', '.join(snap['pruned'])}")
     elif args.command == "suggest":
         from kos.search_features import SearchFeatures
 
