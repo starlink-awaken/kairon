@@ -1340,6 +1340,16 @@ async def patrol_page() -> Any:
             }
     except Exception:
         hb = {}
+    # 索引器滞后 — 与探针 P8 同口径 (日志 mtime; indexer 进程内 timestamp 会冻结)
+    try:
+        import os as _os_lag
+        import time as _time_lag
+        from pathlib import Path as _P_lag
+
+        _log = _P_lag(_os_lag.environ.get("KOS_HOME", str(_P_lag.home() / ".kos"))) / "logs" / "indexer.out.log"
+        hb["index_lag_s"] = int(max(0, _time_lag.time() - _log.stat().st_mtime))
+    except Exception:
+        pass
     return render("patrol", subs=subs, cons=cons, fres=fres, usage=usage, daily=daily, hb=hb)
 
 
@@ -1696,7 +1706,8 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     yield '<div class="card"><h2>订阅巡检</h2>'
     yield f'<p>检查 <b>{subs.get("checked", "—")}</b> 条订阅 · 新匹配 <b>{subs.get("new_matches", subs.get("error", "—"))}</b></p></div>'
     yield '<div class="card"><h2>共识保鲜</h2>'
-    yield f'<p>过期共识 <b>{cons.get("expired", cons.get("error", "—"))}</b> 项待确认</p></div>'
+    yield (f'<p>过期共识 <b>{cons.get("expired", cons.get("error", "—"))}</b> 项待确认'
+           f' · 库内活跃 <b>{cons.get("total", "—")}</b> 条</p></div>')
     yield '<div class="card"><h2>知识陈旧度</h2>'
     if "stale_pct" in fres:
         yield f'<p><span class="stat">{fres.get("stale_pct")}%</span> <span class="stat-label">陈旧 ({fres.get("stale_count")}/{fres.get("total")} 份 · 90 天窗)</span></p>'
@@ -1724,6 +1735,13 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
             yield f'<p class="count-note" style="margin:6px 0 0">{escape(hb["mirror"])}</p>'
     else:
         yield '<p class="count-note">暂无心跳（探针 com.genesis.kos-probe 每 5 分钟落一条）。</p>'
+    lag = hb.get("index_lag_s")
+    if lag is not None:
+        lag_min = int(lag) // 60
+        color = "var(--amber)" if lag > 900 else "var(--moss)"
+        yield (f'<p class="count-note" style="margin:6px 0 0">索引器滞后 '
+               f'<b style="color:{color}">{lag_min} 分钟</b>'
+               f'（阈值 15 分钟 · 日志 mtime 口径）</p>')
     yield "</div></div>"
     yield '<aside class="side">'
     # 7 日检索趋势 sparkline（零 JS，纸感 indigo 竖条）

@@ -49,11 +49,23 @@ def run_subscriptions() -> dict:
 
 
 def run_consensus() -> dict:
-    """过期共识清单 (确认流的候选输入)."""
+    """过期共识清单 (确认流的候选输入) + 库内活跃共识总数."""
     from kos.consensus.api import list_expired_consensus
 
     expired = list_expired_consensus()
-    return {"expired": len(expired), "items": [str(e.get("entity_id", e))[:40] for e in expired[:5]]}
+    out: dict = {"expired": len(expired), "items": [str(e.get("entity_id", e))[:40] for e in expired[:5]]}
+    # 只报"过期 0"看不出库里有几条共识, 面板需要活跃总数才能读
+    try:
+        from kos.db import get_connection
+
+        conn = get_connection()
+        out["total"] = int(
+            conn.execute("SELECT COUNT(*) FROM kos_consensus WHERE status='active'").fetchone()[0]
+        )
+        conn.close()
+    except Exception:
+        out["total"] = 0
+    return out
 
 
 def run_snapshot(keep: int = 2, min_interval_hours: float = 20.0) -> dict:
