@@ -1,15 +1,25 @@
 """KOS Accounting DB — usage.db 创建、写入、查询。
 
-数据库: ~/.kos/accounting/usage.db
+数据库: ${KOS_HOME}/accounting/usage.db（回退 ~/.kos/accounting/usage.db）
+
+INC-20261215d: 历史上硬编码 ~/.kos，与 KOS_HOME 真源分叉——web 写旧路径、
+patrol 读 KOS_HOME 路径，计量界面恒空。现跟随 KOS_HOME（与 web 读取口径一致）。
 """
 
+import os
 import sqlite3
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-DB_DIR = Path.home() / ".kos" / "accounting"
+
+def _kos_home() -> Path:
+    env = os.environ.get("KOS_HOME")
+    return Path(env).expanduser() if env else Path.home() / ".kos"
+
+
+DB_DIR = _kos_home() / "accounting"
 DB_PATH = DB_DIR / "usage.db"
 
 # 服务单价 (USD per 1K tokens)

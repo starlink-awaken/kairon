@@ -44,3 +44,29 @@ def test_snapshot_and_prune(tmp_path: Path, monkeypatch) -> None:
     assert r1["snapshot"] != r2["snapshot"]
     assert any("kos-snapshot-" in p for p in r2["pruned"])
     assert not Path(r1["snapshot"]).exists()
+
+
+def test_cycle_snapshot_guard_skips_recent(tmp_path: Path, monkeypatch) -> None:
+    """cycle 快照守卫: 距上次快照 < 20h 则跳过 (每日一次语义)."""
+    from kos.maintenance.cycle_tasks import run_snapshot
+
+    home = tmp_path / "kos"
+    (home / "snapshots" / "kos-snapshot-20260101T000000Z").mkdir(parents=True)
+    monkeypatch.setenv("KOS_HOME", str(home))
+
+    r = run_snapshot()
+    assert r["skipped"] is True
+    assert r["newest"].startswith("kos-snapshot-")
+
+
+def test_cycle_snapshot_runs_when_none_exists(tmp_path: Path, monkeypatch) -> None:
+    """无历史快照 → 执行一次并落盘."""
+    from kos.maintenance.cycle_tasks import run_snapshot
+
+    home = tmp_path / "kos"
+    home.mkdir()
+    monkeypatch.setenv("KOS_HOME", str(home))
+
+    r = run_snapshot(keep=2)
+    assert r["skipped"] is False
+    assert (home / "snapshots" / r["snapshot"]).is_dir()

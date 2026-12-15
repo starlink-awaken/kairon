@@ -56,6 +56,31 @@ def run_consensus() -> dict:
     return {"expired": len(expired), "items": [str(e.get("entity_id", e))[:40] for e in expired[:5]]}
 
 
+def run_snapshot(keep: int = 2, min_interval_hours: float = 20.0) -> dict:
+    """每日一致性快照 — 距上次快照不足 min_interval_hours 则跳过 (幂等).
+
+    cycle 每 1800s 一跳, 该守卫让它实际每天只做一次; keep=2 限制占用.
+    """
+    import time as _time
+
+    from kos.commands.snapshot import snapshot_command
+
+    home = Path(__import__("os").environ.get("KOS_HOME", str(Path.home() / ".kos")))
+    snaps = sorted((home / "snapshots").glob("kos-snapshot-*"))
+    if snaps:
+        newest = max(p.stat().st_mtime for p in snaps)
+        age_h = (_time.time() - newest) / 3600
+        if age_h < min_interval_hours:
+            return {"skipped": True, "newest": snaps[-1].name, "age_hours": round(age_h, 1)}
+    r = snapshot_command(keep=keep)
+    return {
+        "skipped": False,
+        "snapshot": Path(r["snapshot"]).name,
+        "pruned": r["pruned"],
+        "items_mb": {k: round(v / 1048576, 1) for k, v in r["items"].items()},
+    }
+
+
 def run_freshness() -> dict:
     """陈旧知识扫描 — 直查 documents.updated_at (FreshnessManager 的
     eidos MemoryGraph 依赖断裂, 探子实证无法独立实例化; 语义等价的
@@ -77,8 +102,9 @@ def main() -> int:
     ap.add_argument("--subscriptions", action="store_true")
     ap.add_argument("--consensus", action="store_true")
     ap.add_argument("--freshness", action="store_true")
+    ap.add_argument("--snapshot", action="store_true")
     args = ap.parse_args()
-    run_all = not (args.subscriptions or args.consensus or args.freshness)
+    run_all = not (args.subscriptions or args.consensus or args.freshness or args.snapshot)
 
     out: dict = {"timestamp": datetime.now().isoformat(timespec="seconds")}
     if args.subscriptions or run_all:
@@ -96,6 +122,11 @@ def main() -> int:
             out["freshness"] = run_freshness()
         except Exception as e:
             out["freshness"] = {"error": f"{type(e).__name__}: {e}"}
+    if args.snapshot or run_all:
+        try:
+            out["snapshot"] = run_snapshot()
+        except Exception as e:
+            out["snapshot"] = {"error": f"{type(e).__name__}: {e}"}
 
     print(json.dumps(out, ensure_ascii=False, default=str))
     return 0

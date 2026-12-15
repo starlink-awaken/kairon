@@ -1206,6 +1206,8 @@ async def patrol_page() -> Any:
     except Exception as e:  # noqa: BLE001
         fres = {"error": f"{type(e).__name__}"}
     conn = None
+    usage: list[dict] = []
+    daily: list[dict] = []
     try:
         import os as _os
         from pathlib import Path as _P
@@ -1216,10 +1218,46 @@ async def patrol_page() -> Any:
             uconn.row_factory = _sq.Row
             usage = [dict(r) for r in uconn.execute(
                 "SELECT service, COUNT(*) calls, MAX(timestamp) last FROM resource_usage WHERE caller='kos.web' GROUP BY service ORDER BY calls DESC").fetchall()]
+            # 7 日趋势（patrol sparkline 数据源；INC-20261215d 计量路径统一后才有真实数据）
+            daily = [dict(r) for r in uconn.execute(
+                "SELECT substr(timestamp,1,10) d, COUNT(*) calls FROM resource_usage "
+                "WHERE caller='kos.web' AND substr(timestamp,1,10) >= date('now','-6 day') "
+                "GROUP BY d ORDER BY d").fetchall()]
             uconn.close()
     except Exception:
         usage = []
-    return render("patrol", subs=subs, cons=cons, fres=fres, usage=usage)
+    # T01 观测窗摘要 — 探针心跳 (com.genesis.kos-probe, 5min 一跳) 最近 24h
+    hb: dict[str, Any] = {}
+    try:
+        import json as _json
+        import os as _os_hb
+        from pathlib import Path as _P_hb
+
+        _hbd = _P_hb(_os_hb.environ.get("KOS_HOME", str(_P_hb.home() / ".kos"))) / "heartbeat"
+        _rows: list[dict] = []
+        for _f in sorted(_hbd.glob("heartbeat-*.jsonl"))[-2:]:
+            for _line in _f.read_text(encoding="utf-8", errors="ignore").splitlines()[-400:]:
+                try:
+                    _rows.append(_json.loads(_line))
+                except Exception:
+                    continue
+        if _rows:
+            _rows = _rows[-288:]  # 24h @ 5min
+            _n = len(_rows)
+            _ok = sum(1 for r in _rows if r.get("main_ok"))
+            _ms = sorted(int(r.get("round_ms") or 0) for r in _rows if r.get("round_ms"))
+            hb = {
+                "rounds": _n,
+                "ok_rate": round(_ok / _n * 100, 1),
+                "avg_ms": round(sum(_ms) / len(_ms)) if _ms else 0,
+                "p95_ms": _ms[max(0, int(len(_ms) * 0.95) - 1)] if _ms else 0,
+                "last_ts": str(_rows[-1].get("ts") or "")[11:16],
+                "p11": str(_rows[-1].get("p11_status") or "—"),
+                "mirror": str(_rows[-1].get("mirror") or ""),
+            }
+    except Exception:
+        hb = {}
+    return render("patrol", subs=subs, cons=cons, fres=fres, usage=usage, daily=daily, hb=hb)
 
 
 @app.get("/context", response_class=HTMLResponse, response_model=None)
@@ -1533,8 +1571,47 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield f'<div class="bar"><div class="bar-fill" style="width:{pct}%"></div></div>'
     else:
         yield f'<p>{fres.get("error", "—")}</p>'
+    yield "</div>"
+    # T01 观测窗 (探针心跳 5min 一跳; 数据源 KOS_HOME/heartbeat/*.jsonl)
+    hb = ctx.get("hb", {})
+    yield '<div class="card"><h2>观测窗 · T01</h2>'
+    if hb:
+        _p11 = hb.get("p11", "—")
+        _p11_color = "var(--moss)" if _p11 == "PASS" else ("var(--amber)" if _p11 == "WARN" else "var(--ink-soft,#8a8175)")
+        yield '<p class="count-note" style="margin:0 0 6px">探针 5 分钟一跳 · 最近 24 小时</p>'
+        yield '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;font-size:12px">'
+        yield f'<div>心跳轮次 <b>{hb.get("rounds")}</b></div>'
+        yield f'<div>主面成功率 <b>{hb.get("ok_rate")}%</b></div>'
+        yield f'<div>平均轮耗时 <b>{hb.get("avg_ms")} ms</b></div>'
+        yield f'<div>P95 轮耗时 <b>{hb.get("p95_ms")} ms</b></div>'
+        yield f'<div>最近心跳 <b>{escape(hb.get("last_ts") or "—")}</b></div>'
+        yield f'<div>镜像一致性 <b style="color:{_p11_color}">{escape(_p11)}</b></div>'
+        yield "</div>"
+        if hb.get("mirror"):
+            yield f'<p class="count-note" style="margin:6px 0 0">{escape(hb["mirror"])}</p>'
+    else:
+        yield '<p class="count-note">暂无心跳（探针 com.genesis.kos-probe 每 5 分钟落一条）。</p>'
     yield "</div></div>"
-    yield '<aside class="side"><section><h4>服 务 计 量</h4><ul>'
+    yield '<aside class="side">'
+    # 7 日检索趋势 sparkline（零 JS，纸感 indigo 竖条）
+    daily = ctx.get("daily", [])
+    yield "<section><h4>检 索 趋 势 · 7 日</h4>"
+    if daily:
+        peak = max(d.get("calls", 0) for d in daily) or 1
+        total_c = sum(d.get("calls", 0) for d in daily)
+        yield '<div style="display:flex;align-items:flex-end;gap:3px;height:40px;margin:8px 0 4px">'
+        for d in daily:
+            c = d.get("calls", 0)
+            h = max(6, round(c / peak * 100))
+            yield (f'<div style="flex:1;background:var(--indigo,#3d5a80);opacity:.62;'
+                   f'border-radius:2px 2px 0 0;height:{h}%" title="{escape(d.get("d", ""))} · {c} 次"></div>')
+        yield "</div>"
+        yield (f'<p style="font-size:10.5px;color:var(--ink3);margin:0">'
+               f'峰值 <b>{peak}</b> 次 · 合计 <b>{total_c}</b> 次 · 每日 {escape(daily[0].get("d", ""))} 起</p>')
+    else:
+        yield '<p style="font-size:10.5px;color:var(--ink3);margin:0">暂无数据（计量自 12-15 起入库）</p>'
+    yield "</section>"
+    yield '<section><h4>服 务 计 量</h4><ul>'
     for u in usage:
         yield f'<li><b>{u.get("service","")}</b><br><span style="color:var(--ink3)">{u.get("calls",0)} 次</span></li>'
     if not usage:
