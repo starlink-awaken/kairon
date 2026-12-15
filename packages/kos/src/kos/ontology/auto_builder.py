@@ -409,6 +409,183 @@ class AutoBuilder:
                 return predicate, trig
         return "related_to", None
 
+    # ── SSOT 关系表导入（global-relations.md，谓词真实化 INC-20261215g）───
+    # 「关系/global-relations.md」是跨域实体关系 SSOT（markdown 表格、slug 体系），
+    # 历史上被一次性脚本原样灌库 → 两端 slug 与实体表中文 ID 断裂（169+147 条
+    # 悬挂，图谱/doc 关系区不可见）。本导入器三层解析、不猜原则：
+    #   1. 拼音可机械核对的 person slug → 中文实体 ID（内置映射表逐一人工核对
+    #      过才准进，勿自动扩——拼音→汉字不唯一，person-hexi≠[REDACTED] 的拼音判例：
+    #      person-he-chao 才是良乡医院三医联系人[REDACTED]）；
+    #   2. org/proj/domain slug → 括号内中文名两遍扫描（第一遍收集 slug→label
+    #      全局映射，第二遍解析关系行——无括号行也吃到带括号行的映射）；
+    #   3. 裸中文名 target 按组织后缀判型 ensure。
+    # 解析不了（人名无映射、括号是职位非人名如「(区委书记)」）跳过并计数，
+    # 绝不建「区委书记」这种伪人名实体。旧 slug 悬挂行主键不同会残留，删除
+    # 属删除类操作，走清单报批（dry_run 报告 stale_slug_rows 计数）。
+    SSOT_DOC_SUFFIX = "关系/global-relations.md"
+    SSOT_SOURCE = "global-relations.md"
+    SSOT_PERSON_MAP = {
+        "person-xia-mingxing": "Principal", "person-qin-zhangyao": "[REDACTED]",
+        "person-xia-dengfeng": "[REDACTED]", "person-wang-shuhui": "[REDACTED]",
+        "person-zhang-xiuying": "[REDACTED]", "person-qin-lianhe": "[REDACTED]",
+        "person-yao-xiaochun": "[REDACTED]", "person-xia-rui": "[REDACTED]",
+        "person-xia-weizhen": "[REDACTED]", "person-chao-xu": "[REDACTED]",
+        "person-li-tianyu": "[REDACTED]", "person-duan-jiliang": "[REDACTED]",
+        "person-guo-haibin": "[REDACTED]", "person-he-chao": "[REDACTED]",
+    }
+    # 目标侧括号是职位（人名档 target 偶尔带职位括号）——person slug 无拼音
+    # 映射时即便括号有词也跳过：职位不是实体名。
+    SSOT_TABLE_RE = re.compile(
+        r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|")
+    # slug 前缀白名单（生产 SSOT 实测形态；finance-budget-2026 无标准前缀头）
+    SSOT_PREFIXES = ("person-", "org-", "proj-", "domain-", "finance-budget")
+    # 裸名 target 的组织性谓词：works_at/previously_at/supplies_to 等的客体
+    # 几乎必是组织（奇虎360/美团等无后缀公司名靠这个判型，比词表稳）
+    SSOT_ORG_PREDICATES = ("works_at", "previously_at", "previously_seconded_to",
+                           "supplies_to", "manages", "supervised_by", "leads",
+                           "co-leads", "contracted_by", "collaborates_with")
+    # 「·」后半命中 → 剥离修饰段（良乡医院·三医联系人→良乡医院）。
+    # 职位词 + 医院等级词（三级综合等）；精保院等别名段不命中 → 保留整名
+    # （判例：宁全勿斩，别名内嵌无害，重复由 ensure 去重）
+    SSOT_ROLE_WORDS = ("联系人", "责任人", "专管员", "书记", "副校长", "分管",
+                       "一把手", "战略层", "对接", "理事长", "职称", "职务",
+                       "三级综合", "三级甲等", "二级综合", "一级综合")
+    # 括号段缺机构词 → 是关系/时间/项目说明（借调关系/2026-04-13~），丢弃回落映射
+    SSOT_ORG_MARKERS = ("医院", "委", "局", "中心", "公司", "大学", "学院", "集团",
+                        "管委会", "研究院", "银行", "协会", "基金会", "门诊")
+
+    @classmethod
+    def _clean_ssot_label(cls, label: str) -> str:
+        """org 档 label 清洗：逗号截断 → 职位段剥离 → 机构词校验（失败返 ""）。
+
+        仅用于 org- 前缀；proj-/domain-/finance 档的项目名不做机构校验。
+        """
+        name = re.split(r"[，,]", label.strip())[0].strip()
+        if "·" in name:
+            head, _, tail = name.partition("·")
+            if any(w in tail for w in cls.SSOT_ROLE_WORDS):
+                name = head.strip()
+        if not any(w in name for w in cls.SSOT_ORG_MARKERS):
+            return ""
+        return name
+
+    @classmethod
+    def _split_ssot_token(cls, tok: str) -> tuple[str, str | None]:
+        """拆 `slug (label)` → (slug, label)；裸 token → (token, None)。"""
+        pref = "|".join(re.escape(p) for p in cls.SSOT_PREFIXES)
+        m = re.match(rf"^((?:{pref})[\w\-]*)\s*[（(](.+?)[)）]\s*$", tok.strip())
+        if m:
+            return m.group(1), m.group(2)
+        return tok.strip(), None
+
+    def import_ssot_relations(self, dry_run: bool = False) -> dict[str, Any]:
+        """导入 global-relations.md 的 SSOT 关系表（幂等，INSERT OR REPLACE）。
+
+        dry_run=True 只产出报告不落库（真跑前置审签门，沿用 run_batch 判例）。
+        """
+        doc = self.conn.execute(
+            "SELECT doc_id, title, body FROM documents "
+            "WHERE canonical_path LIKE ? ORDER BY updated_at DESC LIMIT 1",
+            (f"%{self.SSOT_DOC_SUFFIX}%",),
+        ).fetchone()
+        if doc is None:
+            return {"error": "ssot doc not found"}
+
+        rows: list[tuple[str, str, str, float]] = []
+        skipped: list[str] = []
+        # 第一遍：解析行 + 收集 slug→label 全局映射（括号只在部分行出现）
+        slug_label: dict[str, str] = {}
+        parsed = []
+        for ln in (doc["body"] or "").splitlines():
+            m = self.SSOT_TABLE_RE.match(ln)
+            if not m:
+                continue
+            subj, pred, obj, conf_tok = (g.strip() for g in m.groups())
+            if subj.startswith(("-", ":")) or set(pred) <= {"-", ":", " "}:
+                continue  # 分隔行
+            if subj in ("主体", "主体slug", "主体 slug", "slug") or pred == "关系":
+                continue  # 表头行（中/英形态都拦）
+            parsed.append((subj, pred, obj, conf_tok))
+            for tok in (subj, obj):
+                base, label = self._split_ssot_token(tok)
+                if not label:
+                    continue
+                if base.startswith("org-"):
+                    clean = self._clean_ssot_label(label)
+                else:  # proj-/domain-/finance：项目名截逗号即可，不做机构校验
+                    clean = re.split(r"[，,]", label.strip())[0].strip()
+                if clean:
+                    slug_label.setdefault(base, clean)
+
+        conf_map = {"confirmed": 0.95, "reported": 0.7}
+        stats: dict[str, Any] = {
+            "doc_id": doc["doc_id"], "table_rows": len(parsed),
+            "entities_created": [], "relations": 0, "skipped": skipped,
+        }
+        # 旧 slug 悬挂行（source=SSOT 且两端不在实体表）主键与中文新行不同，
+        # 导入后残留，删除属删除类操作走清单报批——真跑后另行清点，dry 不猜数
+        _seen_new: set[str] = set()
+
+        def resolve(tok: str, pred: str) -> tuple[str, str] | None:
+            """token → (entity_id, type)；解析不了返回 None（不猜）。"""
+            base, label = self._split_ssot_token(tok)
+            if base.startswith("person-"):
+                name = self.SSOT_PERSON_MAP.get(base)
+                return (name, "Person") if name else None
+            if base.startswith("org-"):
+                name = self._clean_ssot_label(label) if label else ""
+                name = name or slug_label.get(base)
+                if not name:
+                    return None
+                return name, "Organization"
+            if base.startswith(("proj-", "domain-", "finance-budget")):
+                name = re.split(r"[，,]", (label or "").strip())[0].strip() or slug_label.get(base)
+                if not name:
+                    return None
+                return name, "Concept"
+            # 裸中文/英文名 target：组织后缀或组织性谓词 → Organization
+            etype = ("Organization" if any(s in base for s in self.ORG_SUFFIXES)
+                     or pred in self.SSOT_ORG_PREDICATES else "Concept")
+            return base, etype
+
+        def ensure(name: str, etype: str) -> str:
+            if name in _seen_new:
+                return name
+            _seen_new.add(name)
+            row = self.conn.execute(
+                "SELECT entity_id FROM kos_entities WHERE entity_id = ?", (name,)).fetchone()
+            if row is None:
+                stats["entities_created"].append(f"{etype}:{name}")
+                if not dry_run:
+                    self.conn.execute(
+                        "INSERT INTO kos_entities (entity_id, entity_type, label, "
+                        "aliases, description, zone, confidence) "
+                        "VALUES (?, ?, ?, '', ?, 'default', 0.9)",
+                        (name, etype, name, f"SSOT global-relations.md 导入"))
+            return name
+
+        for subj, pred, obj, conf_tok in parsed:
+            s = resolve(subj, pred)
+            o = resolve(obj, pred)
+            if s is None or o is None:
+                skipped.append(f"{subj} --{pred}--> {obj}")
+                continue
+            src = ensure(*s)
+            dst = ensure(*o)
+            conf = conf_map.get(conf_tok.lower(), 0.7)
+            rows.append((src, pred, dst, conf))
+
+        if not dry_run and rows:
+            now = datetime.now().isoformat(timespec="seconds")
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO kos_relations "
+                "(source_id, relation_type, target_id, confidence, source, updated_at, predicate) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(r[0], r[1], r[2], r[3], self.SSOT_SOURCE, now, r[1]) for r in rows])
+            self.conn.commit()
+        stats["relations"] = len(rows)
+        return stats
+
     def ensure_meta_table(self):
         """确保元数据表存在。"""
         self.conn.execute("""
@@ -426,8 +603,19 @@ class AutoBuilder:
 
 
 if __name__ == "__main__":
-    builder = AutoBuilder()
-    builder.ensure_meta_table()
-    result = builder.run_batch(limit=10)
-    print(f"Processed: {result['processed']}, Entities: {result['entities']}, Relations: {result['relations']}")
-    builder.close()
+    import sys
+
+    if "--ssot" in sys.argv:
+        # SSOT 关系导入：默认 dry-run（审签门），--commit 才落库（auto_builder
+        # 真跑属既有授权写面，INC-20261215g）
+        builder = AutoBuilder()
+        report = builder.import_ssot_relations(dry_run="--commit" not in sys.argv)
+        import json as _json
+        print(_json.dumps(report, ensure_ascii=False, indent=2))
+        builder.close()
+    else:
+        builder = AutoBuilder()
+        builder.ensure_meta_table()
+        result = builder.run_batch(limit=10)
+        print(f"Processed: {result['processed']}, Entities: {result['entities']}, Relations: {result['relations']}")
+        builder.close()
