@@ -12,6 +12,20 @@ sys.path.insert(0, str(src_dir))
 os.environ.setdefault("KOS_HOME", str(SCRIPT_DIR))
 
 
+def _tmp_db() -> str:
+    """临时订阅库 — 这些用例原本直接写生产库 (真 KOS_HOME), 会在
+    kos_subscriptions 里留下 test-topic/topic-a/测试 等脏数据并让
+    /patrol 的订阅计数虚高 (INC-20261215f). 改为逐用例隔离临时库.
+    """
+    import tempfile
+
+    from kos.agent.subscription import SubscriptionService
+
+    path = os.path.join(tempfile.mkdtemp(prefix="kos-sub-test-"), "sub.sqlite")
+    SubscriptionService.init_table(path)
+    return path
+
+
 def _gbrain_available() -> bool:
     """Check if gbrain MCP is reachable."""
     try:
@@ -71,7 +85,7 @@ class TestKosAgentClient(unittest.TestCase):
     def test_subscribe(self):
         from kos.agent.client import KosAgentClient
 
-        client = KosAgentClient(subscriber_id="test-sub")
+        client = KosAgentClient(db_path=_tmp_db(), subscriber_id="test-sub")
         result = client.subscribe("test-topic")
         self.assertIn("sub_id", result)
         self.assertIn("topic", result)
@@ -80,7 +94,7 @@ class TestKosAgentClient(unittest.TestCase):
     def test_list_subscriptions(self):
         from kos.agent.client import KosAgentClient
 
-        client = KosAgentClient(subscriber_id="test-list")
+        client = KosAgentClient(db_path=_tmp_db(), subscriber_id="test-list")
         client.subscribe("topic-1")
         subs = client.list_subscriptions()
         self.assertIsInstance(subs, list)
@@ -102,10 +116,8 @@ class TestSubscriptionService(unittest.TestCase):
 
     def test_subscribe_unsubscribe(self):
         from kos.agent.subscription import SubscriptionService
-        from kos.config import get_artifact_path
 
-        service = SubscriptionService()
-        service.init_table(get_artifact_path("retrievalDatabase"))
+        service = SubscriptionService(db_path=_tmp_db())
 
         sub = service.subscribe("test-topic", subscriber_id="agent-1")
         self.assertIn("sub_id", sub)
@@ -116,10 +128,8 @@ class TestSubscriptionService(unittest.TestCase):
 
     def test_check_matches(self):
         from kos.agent.subscription import SubscriptionService
-        from kos.config import get_artifact_path
 
-        service = SubscriptionService()
-        service.init_table(get_artifact_path("retrievalDatabase"))
+        service = SubscriptionService(db_path=_tmp_db())
 
         sub = service.subscribe("测试", subscriber_id="agent-check")
         result = service.check_matches(sub["sub_id"])
@@ -128,10 +138,8 @@ class TestSubscriptionService(unittest.TestCase):
 
     def test_list_subscriptions(self):
         from kos.agent.subscription import SubscriptionService
-        from kos.config import get_artifact_path
 
-        service = SubscriptionService()
-        service.init_table(get_artifact_path("retrievalDatabase"))
+        service = SubscriptionService(db_path=_tmp_db())
 
         service.subscribe("topic-a", subscriber_id="agent-list")
         subs = service.list_subscriptions("agent-list")
@@ -139,10 +147,8 @@ class TestSubscriptionService(unittest.TestCase):
 
     def test_check_all(self):
         from kos.agent.subscription import SubscriptionService
-        from kos.config import get_artifact_path
 
-        service = SubscriptionService()
-        service.init_table(get_artifact_path("retrievalDatabase"))
+        service = SubscriptionService(db_path=_tmp_db())
 
         service.subscribe("测试", subscriber_id="agent-all")
         results = service.check_all_subscriptions()
