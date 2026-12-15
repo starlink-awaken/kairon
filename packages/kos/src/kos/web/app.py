@@ -1550,11 +1550,15 @@ async def modeling_page() -> Any:
 
 @app.get("/doc/{doc_id}", response_class=HTMLResponse, response_model=None)
 async def doc_page(doc_id: str) -> Any:
-    """Document detail — 2026-12-14 UI 产品化: 搜索结果可点开全文 (原错链 entity)."""
+    """Document detail — 2026-12-14 UI 产品化: 搜索结果可点开全文 (原错链 entity).
+
+    2026-12-15 深化: 关联实体升级类型色标+confidence, 新增文档内实体关系三元组区
+    (两端都在本文档实体集内的 kos_relations; IN 索引查询, 不做 self-join)."""
     conn = None
     body_lines: list[str] = []
     doc: dict[str, Any] = {}
     linked: list[dict[str, Any]] = []
+    triples: list[dict[str, Any]] = []
     try:
         conn = _db_conn()
         row = conn.execute(
@@ -1563,9 +1567,21 @@ async def doc_page(doc_id: str) -> Any:
         if row:
             doc = dict(row)
             linked = [dict(r) for r in conn.execute(
-                """SELECT e.entity_id, e.label FROM kos_entity_docs ed
-                   JOIN kos_entities e ON e.entity_id=ed.entity_id WHERE ed.doc_id=?""",
+                """SELECT e.entity_id, e.entity_type, e.label, e.confidence FROM kos_entity_docs ed
+                   JOIN kos_entities e ON e.entity_id=ed.entity_id WHERE ed.doc_id=?
+                   ORDER BY e.confidence DESC, e.label LIMIT 60""",
                 (doc_id,)).fetchall()]
+            if len(linked) > 1:
+                # 文档内实体对之间的关系: 两端 IN 实体集（kos_relations 有
+                # source_id/target_id 索引, 单文档实体 ≤10, 参数量安全）
+                eids = [str(e["entity_id"]) for e in linked]
+                ph = ",".join("?" * len(eids))
+                triples = [dict(r) for r in conn.execute(
+                    f"""SELECT r.source_id, r.relation_type, r.target_id, r.confidence
+                        FROM kos_relations r
+                        WHERE r.source_id IN ({ph}) AND r.target_id IN ({ph})
+                        ORDER BY r.confidence DESC LIMIT 50""",
+                    (*eids, *eids)).fetchall()]
     except Exception:
         doc = {}
     finally:
@@ -1582,8 +1598,29 @@ async def doc_page(doc_id: str) -> Any:
     if linked:
         out.append("<h2>🔗 关联实体</h2><div>")
         for e in linked:
-            out.append(f'<a href="/entity/{e["entity_id"]}" class="rel-link">{e["label"]}</a>')
+            etype = str(e.get("entity_type", "") or "")
+            bg = _ENTITY_TYPE_BG.get(etype, "var(--ink2)")
+            eid = quote(str(e["entity_id"]), safe="")
+            out.append(
+                '<div style="margin:4px 0">'
+                f'<span style="font-family:var(--mono);font-size:10.5px;color:{bg}">{escape(etype)}</span> '
+                f'<a href="/entity/{eid}" class="rel-link">{escape(str(e["label"]))}</a></div>')
         out.append("</div>")
+    if triples:
+        lbl = {str(e["entity_id"]): str(e["label"]) for e in linked}
+        typ = {str(e["entity_id"]): str(e.get("entity_type") or "") for e in linked}
+        out.append("<h2>🔀 实体关系</h2>")
+        for t in triples:
+            s, rel, tg = str(t["source_id"]), str(t["relation_type"]), str(t["target_id"])
+            sbg = _ENTITY_TYPE_BG.get(typ.get(s, ""), "var(--ink2)")
+            tbg = _ENTITY_TYPE_BG.get(typ.get(tg, ""), "var(--ink2)")
+            out.append(
+                '<div style="margin:4px 0;font-size:12.5px">'
+                f'<span style="color:{sbg};font-family:var(--mono);font-size:10.5px">{escape(typ.get(s, ""))}</span> '
+                f'<a href="/entity/{quote(s, safe="")}" class="rel-link">{escape(lbl.get(s, s))}</a>'
+                f' <span style="color:var(--seal)">—{escape(rel)}→</span> '
+                f'<span style="color:{tbg};font-family:var(--mono);font-size:10.5px">{escape(typ.get(tg, ""))}</span> '
+                f'<a href="/entity/{quote(tg, safe="")}" class="rel-link">{escape(lbl.get(tg, tg))}</a></div>')
     out.append('<div class="card"><pre style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:var(--ink)">' + body.replace("&", "&amp;").replace("<", "&lt;") + "</pre></div>")
     return HTMLResponse(render_raw("📄 " + yield_title, "".join(out)))
 

@@ -500,7 +500,8 @@ def test_root_hero_shows_onboarding_chips(monkeypatch, tmp_path: Path):
 # ── v2 页面测试 (onto-w2: graph 筛选 / entity 三区 / modeling / donut / 徽章) ──
 
 _FULL_SCHEMA = """
-CREATE TABLE IF NOT EXISTS documents (doc_id TEXT PRIMARY KEY, title TEXT, zone TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS documents (doc_id TEXT PRIMARY KEY, title TEXT, zone TEXT, updated_at TEXT,
+    kind TEXT, canonical_path TEXT, trust_level TEXT, body TEXT);
 CREATE TABLE IF NOT EXISTS kos_entities (entity_id TEXT PRIMARY KEY, entity_type TEXT, label TEXT,
     aliases TEXT, description TEXT, zone TEXT, source TEXT, status TEXT DEFAULT 'active',
     version INTEGER, confidence REAL, created_at TEXT, updated_at TEXT, metadata TEXT);
@@ -684,3 +685,52 @@ def test_entities_page_escapes_query(monkeypatch, tmp_path: Path):
     assert r.status_code == 200
     assert "<script>alert(1)</script>" not in r.text
     assert "&lt;script&gt;" in r.text
+
+
+def test_doc_page_shows_entity_relations(monkeypatch, tmp_path: Path):
+    """doc 详情页: 关联实体带类型色标 + 文档内实体关系三元组 + id 编码链接."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    # 补挂 doc-1 另两个实体, 使 works_at/manages 两端都在本文档实体集内
+    conn = sqlite3.connect(str(tmp_path / "kos-index.sqlite"))
+    conn.executemany(
+        "INSERT INTO kos_entity_docs (entity_id, doc_id, relevance) VALUES (?, ?, ?)",
+        [("O:acme", "doc-1", 0.6), ("P:bob", "doc-1", 0.4)])
+    conn.commit()
+    conn.close()
+    client = TestClient(web_app.app)
+
+    r = client.get("/doc/doc-1")
+    assert r.status_code == 200
+    assert "关联实体" in r.text
+    assert "实体关系" in r.text
+    # 三元组: 爱丽丝 —works_at→ Acme 组织; Acme —manages→ 鲍勃
+    assert "—works_at→" in r.text
+    assert "—manages→" in r.text
+    # 实体 id 含冒号必须 URL 编码
+    assert "/entity/P%3Aalice" in r.text
+    assert "/entity/O%3Aacme" in r.text
+
+
+def test_doc_page_no_sections_when_isolated(monkeypatch, tmp_path: Path):
+    """负向: 单实体关联不渲染关系区; 零关联不渲染实体区 (不留空壳标题)."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    conn = sqlite3.connect(str(tmp_path / "kos-index.sqlite"))
+    conn.execute(
+        "INSERT INTO documents (doc_id, title, zone) VALUES ('doc-3', '孤文档', 'personal')")
+    conn.commit()
+    conn.close()
+    client = TestClient(web_app.app)
+
+    # doc-1 仅关联 P:alice 一个实体 → 无实体对 → 不渲染关系区
+    r = client.get("/doc/doc-1")
+    assert r.status_code == 200
+    assert "关联实体" in r.text
+    assert "实体关系" not in r.text
+
+    # doc-3 零关联 → 实体区也不渲染
+    r2 = client.get("/doc/doc-3")
+    assert r2.status_code == 200
+    assert "关联实体" not in r2.text
+    assert "实体关系" not in r2.text
