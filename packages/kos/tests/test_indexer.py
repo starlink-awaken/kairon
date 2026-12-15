@@ -303,3 +303,20 @@ class TestIncrementalCleanupGuards:
             "SELECT last_indexed FROM file_fingerprints"
         ).fetchone()
         assert row["last_indexed"] == "20251101000000"
+
+    def test_run_refreshes_now_each_round(self, monkeypatch, tmp_path):
+        """INC-20261215a: daemon 长期进程每轮 run() 刷新 self.now (防时间戳冻结)."""
+        idx = self._make_indexer_with_memdb(monkeypatch, zone_root=tmp_path / "gone")
+        for i in range(150):
+            idx._conn.execute(
+                "INSERT INTO file_fingerprints VALUES (?,?,?,NULL)",
+                (f"kos::ws::old{i}.md", "ws", "20261101000000"),
+            )
+        idx.now = "20261213090000"  # 模拟陈旧进程启动时间
+        monkeypatch.setattr(idx, "_get_zones", lambda: {"ws": {"path": str(tmp_path / "gone")}})
+        monkeypatch.setattr(
+            idx, "_scan_zone", lambda *a, **k: {"scanned": 0, "added": 0, "updated": 0, "removed": 0, "unchanged": 0, "errors": 0}
+        )
+        stats = idx.run(embed=False)
+        assert idx.now != "20261213090000"
+        assert stats["timestamp"] == idx.now

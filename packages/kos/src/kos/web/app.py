@@ -207,7 +207,10 @@ async def api_stats():
     """Get knowledge base statistics."""
     conn = None
     try:
-        conn = sqlite3.connect(str(get_artifact_path("retrievalDatabase")))
+        # INC-20261215b: 裸连接默认 busy timeout 5s, 批量写库窗口 (indexer/本体)
+        # 会瞬时抛 database is locked → 503 (12-14 晚实测). 提到 15s 抗写竞争.
+        conn = sqlite3.connect(str(get_artifact_path("retrievalDatabase")), timeout=15)
+        conn.execute("PRAGMA busy_timeout=15000")
         conn.row_factory = sqlite3.Row
         stats = {
             "documents": conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0],
@@ -471,7 +474,8 @@ line.grel-hit:hover+line.grel{stroke-opacity:.95;stroke-width:2}
 
 def get_db() -> sqlite3.Connection:  # type: ignore[no-untyped-def]
     db_path = get_artifact_path("retrievalDatabase")
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=15)  # INC-20261215b
+    conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -481,7 +485,8 @@ def get_health_status() -> dict[str, object]:
     db_path = Path(get_artifact_path("retrievalDatabase"))
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with sqlite3.connect(str(db_path)) as conn:
+    with sqlite3.connect(str(db_path), timeout=15) as conn:  # INC-20261215b
+        conn.execute("PRAGMA busy_timeout=15000")
         conn.execute("SELECT 1")
 
     return {
@@ -1056,7 +1061,8 @@ def _db_conn() -> sqlite3.Connection:
     home = _P(_os.environ.get("KOS_HOME", str(_P.home() / ".kos")))
     # 判例 (12-14): mode=ro 的 URI 在 WAL 库上于 launchd 服务进程里静默查空
     # (手跑同 SQL 63 行) — 普通连接读写皆可 (本机自有库), 保持 Row 工厂.
-    conn = sqlite3.connect(str(home / "kos-index.sqlite"))
+    conn = sqlite3.connect(str(home / "kos-index.sqlite"), timeout=15)  # INC-20261215b
+    conn.execute("PRAGMA busy_timeout=15000")
     conn.row_factory = sqlite3.Row
     return conn
 

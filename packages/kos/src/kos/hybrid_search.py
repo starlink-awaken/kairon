@@ -242,7 +242,11 @@ class HybridSearchEngine:
                                WHEN d.updated_at >= date('now', '-7 days') THEN 2.0
                                WHEN d.updated_at >= date('now', '-30 days') THEN 1.0
                                ELSE 0.0
-                           END AS freshness_boost
+                           END AS freshness_boost,
+                           -- CT-04 判例 (12-15 T06): genesis 工程判例台账属人工高价值内容,
+                           -- 组合词查询下排序靠后被语义臂挤出 — 温和加权不翻盘弱相关.
+                           CASE WHEN d.zone = 'genesis-engineering-candidate'
+                                THEN 1.5 ELSE 0.0 END AS genesis_boost
                     FROM documents_fts f
                     JOIN documents d ON f.doc_id = d.doc_id
                     WHERE documents_fts MATCH ?
@@ -250,7 +254,8 @@ class HybridSearchEngine:
                 SELECT doc_id, title, kind, zone, status, canonical_path,
                        trust_level, updated_at, snippet, metadata_json
                 FROM scored
-                ORDER BY (fts_rank - cards_boost - author_boost - entity_boost - freshness_boost) ASC,
+                ORDER BY (fts_rank - cards_boost - author_boost - entity_boost - freshness_boost
+                          - genesis_boost) ASC,
                          updated_at DESC
                 LIMIT ?
                 """,

@@ -64,6 +64,10 @@ class IncrementalIndexer:
             更新统计 dict。
         """
         t0 = time.time()
+        # INC-20261215a: daemon 长期进程里 self.now 曾在 __init__ 一次性赋值 →
+        # 每轮 stats.timestamp / last_indexed / absent_since 全部冻结为进程启动时间
+        # (13 轮同值实证)。每轮刷新, 7 天宽限与时间戳语义才成立.
+        self.now = datetime.now().strftime("%Y%m%d%H%M%S")
         stats = {
             "scanned": 0,
             "added": 0,
