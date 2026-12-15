@@ -345,11 +345,12 @@ curl --noproxy '*' "http://127.0.0.1:8766/api/v1/clusters?q=知识&limit=5"
 
 ## Web UI 页面路由（HTML，非 JSON API）
 
-以下 8 个路由为服务端渲染页面，返回 `text/html`，一并列出以保持路由清单完整：
+以下 9 个路由为服务端渲染页面，返回 `text/html`，一并列出以保持路由清单完整：
 
 | 方法与路径 | 实测状态码 | 说明 |
 |---|---|---|
 | `GET /` | 200 | 搜索页（参数 `q`、`zone`、`limit` 默认 20） |
+| `GET /entities` | 200 | 实体索引页：全量本体实体浏览（参数 `type` 类型筛选、`q` 名称搜索、`page` 分页，每页 60；零 JS） |
 | `GET /graph` | 200 | 图谱页：实体同心环 SVG + 类型卡阵（参数 `q` 过滤） |
 | `GET /patrol` | 200 | 巡检页 |
 | `GET /context` | 200 | 上下文页（参数 `q`、`budget`） |

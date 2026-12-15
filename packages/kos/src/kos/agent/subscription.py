@@ -107,6 +107,11 @@ class SubscriptionService:
 
         topic = sub["topic"]
         last_check = sub["last_check"]
+        # INC-20261215e: documents.updated_at 是紧凑 14 位 (20261215114031), 而
+        # last_check 是 ISO (2026-12-15T16:55:41.072869). 直接字符串比较时
+        # '1' > '-' 恒真, 导致全部 3 万篇都算"新文档", 订阅每轮刷出 10 条幻影匹配.
+        # 统一归一到 14 位紧凑格式再比.
+        since = "".join(ch for ch in str(last_check or "") if ch.isdigit())[:14] or "19700101000000"
 
         # 查找新文档 (last_check 之后索引的)
         try:
@@ -118,7 +123,7 @@ class SubscriptionService:
                 WHERE documents_fts MATCH ? AND d.updated_at > ?
                 ORDER BY d.updated_at DESC LIMIT 10
             """,
-                (fts_query(topic), last_check),
+                (fts_query(topic), since),
             ).fetchall()
         except sqlite3.OperationalError:
             new_docs = []

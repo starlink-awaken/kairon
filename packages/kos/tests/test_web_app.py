@@ -646,3 +646,41 @@ def test_search_card_structured_badges(monkeypatch, tmp_path: Path):
     assert "score-bar" in r.text          # score 刻度条
     assert "ent-tag" in r.text            # 关联实体标签
     assert "爱丽丝" in r.text             # 桥接实体 label
+
+
+def test_entities_page_lists_and_filters(monkeypatch, tmp_path: Path):
+    """实体索引页: 全量列表 + type 筛选 + 名称搜索 + 详情链接."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+
+    r = client.get("/entities")
+    assert r.status_code == 200
+    assert "实体索引" in r.text
+    assert "爱丽丝" in r.text and "Acme 组织" in r.text
+    assert 'href="/entities"' in r.text
+
+    r2 = client.get("/entities", params={"type": "Organization"})
+    assert r2.status_code == 200
+    assert "Acme 组织" in r2.text
+    assert "爱丽丝" not in r2.text
+
+    r3 = client.get("/entities", params={"q": "爱丽"})
+    assert r3.status_code == 200
+    assert "爱丽丝" in r3.text
+    assert "Acme 组织" not in r3.text
+
+    # 实体 id 含冒号必须 URL 编码, 否则 /entity/{id} 路由解析不到
+    assert "/entity/P%3Aalice" in r3.text
+
+
+def test_entities_page_escapes_query(monkeypatch, tmp_path: Path):
+    """q 参数回填进 input value 必须转义 (反射型 XSS 入口)."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+
+    r = client.get("/entities", params={"q": "<script>alert(1)</script>"})
+    assert r.status_code == 200
+    assert "<script>alert(1)</script>" not in r.text
+    assert "&lt;script&gt;" in r.text

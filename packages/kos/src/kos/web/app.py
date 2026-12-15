@@ -510,6 +510,7 @@ def render(template: str, **ctx) -> str:  # type: ignore[no-untyped-def]
 <span class="logo">KOS<em> · 知识索引</em></span>
 <span class="drawer">
 <a href="/" class="tab {"active" if template == "search" else ""}">检索</a>
+<a href="/entities" class="tab {"active" if template in ("entities", "entity") else ""}">实体</a>
 <a href="/graph" class="tab {"active" if template == "graph" else ""}">图谱</a>
 <a href="/patrol" class="tab {"active" if template == "patrol" else ""}">巡检</a>
 <a href="/context" class="tab {"active" if template == "context" else ""}">上下文</a>
@@ -539,6 +540,8 @@ def _render_content(template, ctx) -> Iterator[str]:  # type: ignore[no-untyped-
         yield from _render_entity(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
     elif template == "modeling":
         yield from _render_modeling(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
+    elif template == "entities":
+        yield from _render_entities(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
 
 
 _ZONE_BG = {
@@ -944,6 +947,86 @@ def _render_modeling(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
             v_show = v if len(v) <= 300 else v[:300] + "…"
             yield f'<tr><th>{escape(k)}</th><td><code style="font-size:11px;word-break:break-all">{escape(v_show)}</code></td></tr>'
         yield "</tbody></table></div>"
+
+
+_ENTITY_TYPE_BG = {
+    "Person": "var(--seal)", "Organization": "var(--moss)", "location": "var(--plum)",
+    "system": "var(--teal)", "Concept": "var(--indigo)",
+}
+
+
+def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
+    """实体索引页 — 类型筛选 / 关键词 / 分页, 零 JS."""
+    types = ctx.get("types", [])
+    rows = ctx.get("rows", [])
+    total = int(ctx.get("total", 0) or 0)
+    page = int(ctx.get("page", 1) or 1)
+    per = int(ctx.get("per", 60) or 60)
+    cur_type = str(ctx.get("type", "") or "")
+    q = str(ctx.get("q", "") or "")
+    pages = max(1, (total + per - 1) // per)
+    yield "<h1>🗂 实体索引</h1>"
+    yield (f'<p class="count-note">库内共 <b>{total}</b> 个实体'
+           + (f'（类型 <b>{escape(cur_type)}</b>）' if cur_type else "")
+           + (f'（含关键词 <b>{escape(q)}</b>）' if q else "")
+           + f' · 第 {page}/{pages} 页</p>')
+    # 筛选条: 类型芯片 + 关键词输入 (GET 表单, 参数互不覆盖)
+    yield '<div class="card" style="padding:12px 14px;margin-bottom:14px">'
+    yield '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">'
+    yield f'<a class="chip{" chip-on" if not cur_type else ""}" href="/entities{("?q=" + quote(q)) if q else ""}">全部</a>'
+    for t in types:
+        tname = str(t.get("type", ""))
+        n = int(t.get("count", 0))
+        href = "/entities?type=" + quote(tname) + (("&q=" + quote(q)) if q else "")
+        cls = "chip chip-on" if tname == cur_type else "chip"
+        yield f'<a class="{cls}" href="{href}">{escape(tname)} <span style="opacity:.62">{n}</span></a>'
+    yield "</div>"
+    yield '<form method="get" action="/entities" style="display:flex;gap:8px;align-items:center">'
+    if cur_type:
+        yield f'<input type="hidden" name="type" value="{escape(cur_type)}">'
+    yield (f'<input name="q" value="{escape(q)}" placeholder="按名称搜索实体…" '
+           'style="flex:1;min-width:160px;padding:7px 10px;border:1px solid var(--rule,#d8d2c6);'
+           'border-radius:3px;background:var(--card);font-size:13px">')
+    yield '<button type="submit" class="search-btn"><span>筛 选</span></button>'
+    yield "</form></div>"
+    if not rows:
+        yield ('<div class="state-card"><span class="state-stamp" aria-hidden="true">空</span>'
+               '<h3 class="state-title">没有匹配的实体</h3>'
+               '<p class="state-body">换个关键词，或点「全部」回到完整列表；'
+               '本体由索引器自动抽取，新文档入库后会出现新实体。</p></div>')
+        return
+    yield '<div class="entity-grid">'
+    for r in rows:
+        eid = str(r.get("entity_id", ""))
+        label = str(r.get("label", "") or eid)
+        etype = str(r.get("entity_type", "") or "Concept")
+        desc = str(r.get("description", "") or "")
+        conf = float(r.get("confidence", 0) or 0)
+        bg = _ENTITY_TYPE_BG.get(etype, "var(--ink2)")
+        yield (
+            '<a class="entity-card" href="/entity/' + quote(eid, safe="") + '" '
+            'style="display:block;text-decoration:none;color:inherit;padding:10px 12px;'
+            'border:1px solid var(--rule,#e2dccf);border-left:3px solid ' + bg + ';'
+            'border-radius:3px;background:var(--card);margin-bottom:8px">'
+            f'<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">'
+            f'<b style="font-size:13px">{escape(label[:40])}</b>'
+            f'<span style="font-size:10.5px;color:{bg};white-space:nowrap">{escape(etype)}</span></div>'
+            + (f'<div style="font-size:11.5px;color:var(--ink2,#6b6257);margin-top:4px">'
+               f'{escape(desc[:72])}</div>' if desc else "")
+            + f'<div style="font-size:10.5px;color:var(--ink-soft,#9a9184);margin-top:4px">'
+              f'置信 {conf:.2f} · {escape(str(r.get("zone", "") or "—"))}</div></a>'
+        )
+    yield "</div>"
+    # 分页 (保留筛选参数)
+    if pages > 1:
+        base = "/entities?type=" + quote(cur_type) + (("&q=" + quote(q)) if q else "")
+        yield '<div style="display:flex;gap:10px;justify-content:center;margin:16px 0;font-size:12px">'
+        if page > 1:
+            yield f'<a href="{base}&page={page - 1}">← 上一页</a>'
+        yield f'<span class="count-note">第 {page} / {pages} 页 · 每页 {per}</span>'
+        if page < pages:
+            yield f'<a href="{base}&page={page + 1}">下一页 →</a>'
+        yield "</div>"
 
 
 def _get_entity_label(entity_id: str) -> str:
@@ -1360,6 +1443,56 @@ async def entity_page(entity_id: str) -> Any:
         return HTMLResponse("<h1>Entity not found</h1>", status_code=404)
     return render("entity", entity=entity, outgoing=outgoing, incoming=incoming,
                   docs=docs, doc_count=len(docs))
+
+
+@app.get("/entities", response_class=HTMLResponse, response_model=None)
+async def entities_page(type: str = "", q: str = "", page: int = 1) -> Any:
+    """实体索引 — 2.7 万本体实体的浏览面 (类型筛选/关键词/分页).
+
+    此前实体只能从搜索结果里的标签点进来, 27k 实体等于黑盒; 该页给一条随时可翻的入口.
+    """
+    types: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    total = 0
+    page = max(1, int(page or 1))
+    per = 60
+    conn = None
+    try:
+        conn = _db_conn()
+        types = [
+            {"type": str(t), "count": int(n)}
+            for t, n in conn.execute(
+                "SELECT entity_type, COUNT(*) FROM kos_entities GROUP BY entity_type "
+                "ORDER BY 2 DESC, 1").fetchall()
+        ]
+        clauses: list[str] = []
+        params: list[Any] = []
+        if type:
+            clauses.append("entity_type = ?")
+            params.append(type)
+        if q:
+            clauses.append("label LIKE ?")
+            params.append(f"%{q}%")
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        total = int(
+            conn.execute("SELECT COUNT(*) FROM kos_entities" + where, params).fetchone()[0]  # noqa: S608
+        )
+        order = "confidence DESC, label" if type else "entity_type <> 'Concept' DESC, confidence DESC, label"
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT entity_id, label, entity_type, description, confidence, zone FROM kos_entities"
+                + where  # noqa: S608
+                + f" ORDER BY {order} LIMIT ? OFFSET ?",
+                params + [per, (page - 1) * per],
+            ).fetchall()
+        ]
+    except Exception:
+        types, rows, total = [], [], 0
+    finally:
+        if conn is not None:
+            conn.close()
+    return render("entities", types=types, rows=rows, total=total, page=page, per=per, type=type, q=q)
 
 
 @app.get("/modeling", response_class=HTMLResponse, response_model=None)
