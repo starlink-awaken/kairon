@@ -1713,6 +1713,17 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield f'<p><span class="stat">{fres.get("stale_pct")}%</span> <span class="stat-label">陈旧 ({fres.get("stale_count")}/{fres.get("total")} 份 · 90 天窗)</span></p>'
         pct = int(float(fres.get("stale_pct", 0)))
         yield f'<div class="bar"><div class="bar-fill" style="width:{pct}%"></div></div>'
+        # 分域陈旧度: 单一百分比只能说明"库老", 分域才知道该动哪里
+        zones_f = [z for z in fres.get("by_zone", []) if z.get("total", 0) >= 10]
+        if zones_f:
+            yield '<table class="paper-table" style="margin-top:10px;font-size:11.5px"><thead><tr><th>zone</th><th class="num">陈旧/总数</th><th class="num">比例</th></tr></thead><tbody>'
+            for z in zones_f[:6]:
+                zp = float(z.get("pct", 0))
+                zc = "var(--amber)" if zp >= 60 else "var(--ink2,#6b6257)"
+                yield (f'<tr><td>{escape(str(z.get("zone", "")))}</td>'
+                       f'<td class="num">{int(z.get("stale", 0))}/{int(z.get("total", 0))}</td>'
+                       f'<td class="num" style="color:{zc}">{zp:.1f}%</td></tr>')
+            yield "</tbody></table>"
     else:
         yield f'<p>{fres.get("error", "—")}</p>'
     yield "</div>"

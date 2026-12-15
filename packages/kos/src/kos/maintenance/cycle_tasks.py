@@ -106,7 +106,15 @@ def run_freshness() -> dict:
     ).fetchone()[0]
     total = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
     pct = round(stale / total * 100, 1) if total else 0
-    return {"stale_count": stale, "total": total, "stale_pct": pct, "window_days": 90}
+    # 按 zone 拆: 单一 75% 只说明"库老", 分域才能指向可行动的部分
+    by_zone = [
+        {"zone": str(z), "total": int(t), "stale": int(s), "pct": round(int(s) / int(t) * 100, 1) if t else 0.0}
+        for z, t, s in conn.execute(
+            "SELECT zone, COUNT(*), SUM(CASE WHEN updated_at < ? THEN 1 ELSE 0 END) "
+            "FROM documents GROUP BY zone ORDER BY 2 DESC", (cutoff,)).fetchall()
+    ]
+    return {"stale_count": stale, "total": total, "stale_pct": pct,
+            "window_days": 90, "by_zone": by_zone}
 
 
 def main() -> int:
