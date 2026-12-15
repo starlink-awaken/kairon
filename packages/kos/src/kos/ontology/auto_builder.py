@@ -57,6 +57,28 @@ class AutoBuilder:
         ("Organization", "location"): ("located_in", LOCATED_IN_TRIGGERS),
     }
 
+    # ── 实体类型扩展（INC-20261215c）───────────────────────────────────
+    # Pattern 1/2 只产 Concept → PREDICATE_RULES 的 Person/Organization 组合
+    # 永不出现 (involves/works_at/located_in 不可达). 正文无 [[person-xxx]]
+    # 显式标记 (实测 0 篇), 改用两条低误报规则:
+    #   Pattern3 frontmatter author → Person (显式署名, 0.8 直接过准入)
+    #   Pattern4 组织强后缀 → Organization (0.6 + 词频>=2, 偶发提及不入库)
+    FRONTMATTER_AUTHOR_RE = re.compile(r"^author:\s*(.+)$", re.MULTILINE)
+    ORG_SUFFIXES = ("医院", "公司", "大学", "学院", "研究院", "研究所", "协会",
+                    "银行", "学校", "集团", "事务所", "门诊部", "诊所", "委员会",
+                    "管理局", "卫生局", "卫健委", "出版社", "基金会")
+    # 中文无词边界: 只锚定后缀位置, 再向前回溯到停用字/标点边界,
+    # 避免「李四任职于仁济医院」被贪婪匹配成 9 字长串（实测踩坑）。
+    ORG_SUFFIX_RE = re.compile("|".join(ORG_SUFFIXES))
+    ORG_CHAR_RE = re.compile(r"[一-龥A-Za-z0-9·（）()]")
+    # 只收结构性虚词——「和/都/也」等会吃掉「协和医院」「成都医院」等真名（实测踩坑）
+    ORG_STOP_CHARS = set("的了在是于对从向到去把被让给使由以就该某本此这那各每我你他她它职任")
+    ORG_FALSE_PREFIX = ("该", "某", "本", "此", "各", "一", "两", "这", "那", "每")
+    # 泛指/抽象词（实测噪音: 智慧医院）+ 行政前缀泛指（市卫健委）
+    ORG_FALSE_WHOLE = ("智慧医院", "互联网医院", "三甲医院", "社区医院", "综合医院",
+                       "专科医院", "公立医院", "民营医院", "定点医院", "基层医院")
+    ORG_ADMIN_PREFIX = ("市", "省", "县", "区", "州", "镇", "乡")
+
     def __init__(self, db_path: str | None = None):
         self.db_path = db_path or get_artifact_path("retrievalDatabase")
         self._conn = None
@@ -235,8 +257,6 @@ class AutoBuilder:
 
     def _extract_entities(self, doc: sqlite3.Row) -> list[dict]:  # type: ignore[reportUndefinedVariable]
         """从文档中提取实体（规则+模式）。"""
-        import sqlite3
-
         entities = []
         body = doc["body"] or ""
 
@@ -270,6 +290,63 @@ class AutoBuilder:
                         "source_doc_id": doc["doc_id"],
                     }
                 )
+
+        # Pattern 3: frontmatter author → Person (显式署名优先, INC-20261215c)
+        for m in self.FRONTMATTER_AUTHOR_RE.finditer(body[:2000]):
+            author = m.group(1).strip().strip("\"'")
+            # 排除占位符与流水线标识（实测 author: codex-execution-controller）
+            if (
+                1 <= len(author) <= 30
+                and not author.startswith("{{")
+                and not (author.isascii() and "-" in author)
+            ):
+                entities.append(
+                    {
+                        "entity_id": f"P:{author}",
+                        "type": "Person",
+                        "label": author,
+                        "description": f"署名作者（{doc['title'] or doc['doc_id']}）"[:200],
+                        "confidence": 0.8,
+                        "source_doc_id": doc["doc_id"],
+                    }
+                )
+
+        # Pattern 4: 组织强后缀 → Organization (0.6 准入 + 词频>=2 抗偶发提及)
+        org_text = f"{title}\n{body[:3000]}"
+        org_counts: dict[str, int] = {}
+        for m in self.ORG_SUFFIX_RE.finditer(org_text):
+            end = m.end()
+            i = end - 1
+            floor = max(0, end - 24)  # 名字最长 21 字（后缀占 2-4 字）
+            while (
+                i >= floor
+                and self.ORG_CHAR_RE.match(org_text[i])
+                and org_text[i] not in self.ORG_STOP_CHARS
+            ):
+                i -= 1
+            label = org_text[i + 1 : end]
+            label = label.lstrip("".join(sorted(self.ORG_STOP_CHARS)))
+            if (
+                len(label) < 4
+                or label[0] in self.ORG_FALSE_PREFIX
+                or label in self.ORG_FALSE_WHOLE
+                or (label[0] in self.ORG_ADMIN_PREFIX and len(label) <= 5)
+            ):
+                continue
+            org_counts[label] = org_counts.get(label, 0) + 1
+        for label, cnt in org_counts.items():
+            if cnt < 2:
+                continue
+            entities.append(
+                {
+                    "entity_id": f"O:{label}",
+                    "type": "Organization",
+                    "label": label,
+                    "description": (body or "")[:200],
+                    "confidence": 0.6,
+                    "source_doc_id": doc["doc_id"],
+                }
+            )
 
         # Deduplicate by entity_id
         seen = set()
