@@ -408,7 +408,9 @@ class HybridSearchEngine:
                 docs[doc_id] = doc
                 scores[doc_id] = scores.get(doc_id, 0) + weight / (k + rank + 1)
 
-        ranked = sorted(scores.items(), key=lambda x: -x[1])
+        # 同分按 doc_id 定序 — 语义臂近邻常出现同分 (向量距离并列), 不定序会让
+        # 同一查询在不同入口/不同轮次返回不同序列 (T06 实测 CS-02 重放漂移).
+        ranked = sorted(scores.items(), key=lambda x: (-x[1], x[0]))
         return [{**docs[doc_id], "_rrf_score": round(score, 4)} for doc_id, score in ranked]
 
     # ── 结果后处理 ──────────────────────────────────────────
