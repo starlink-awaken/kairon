@@ -125,6 +125,15 @@ class AutoBuilder:
                 # Save results
                 for e in entities:
                     if e["confidence"] >= self.BATCH_CONFIDENCE_THRESHOLD:
+                        # 保护门 (run_batch 重开前置, 报告 §4.2): 已有高置信实体
+                        # (SSOT 导入 0.9/人工核对 >=0.85) 不被批量抽取 REPLACE 覆盖
+                        # ——重抽的 0.45-0.7 置信+空描述会冲掉人工资产.
+                        row = self.conn.execute(
+                            "SELECT confidence FROM kos_entities WHERE entity_id = ?",
+                            (e["entity_id"],)).fetchone()
+                        if row is not None and float(row[0]) >= self.PROTECT_CONFIDENCE:
+                            stats["protected"] = stats.get("protected", 0) + 1
+                            continue
                         # 列名对齐 kos-index.sqlite 实际 schema: zone/source (无 primary_zone/source_file).
                         # confidence 写表列真实值 (旧写法塞 metadata, 表列吃默认 1.0 语义失真).
                         self.conn.execute(
@@ -627,6 +636,9 @@ class AutoBuilder:
 
     # ── 概念孤岛补链 ────────────────────────────────────────
 
+    # run_batch 重开的实体保护阈值: 库内已有 >= 该置信的实体跳过 REPLACE
+    PROTECT_CONFIDENCE = 0.85
+
     # 补链只挂 FTS 命中数在 [3, LINK_MAX_DOC_HITS] 的实体: 下限挡噪声 (偶发
     # 字碰撞), 上限挡超泛词 (命中半个库的 label 挂 top5 对 gra 臂供血是噪声).
     LINK_MIN_DOC_HITS = 3
@@ -789,18 +801,26 @@ if __name__ == "__main__":
         if not zone:
             print("--reopen 需要 --zone=<zone>")
             sys.exit(2)
+        limit = next((int(a.split("=", 1)[1]) for a in sys.argv
+                      if a.startswith("--limit=")), 0)  # 0 = 整 zone
+        scope = ("SELECT doc_id FROM documents WHERE zone = ? "
+                 "ORDER BY updated_at DESC"
+                 + (f" LIMIT {int(limit)}" if limit else ""))
         builder = AutoBuilder()
         if "--dry-run" in sys.argv:
             n = builder.conn.execute(
                 "SELECT COUNT(*) FROM _auto_build_meta ab JOIN documents d "
                 "ON d.doc_id = ab.doc_id WHERE d.zone = ?", (zone,)).fetchone()[0]
-            print(f"reopen dry-run: zone={zone} 将清除 {n} 条 meta 标记")
+            total = builder.conn.execute(
+                "SELECT COUNT(*) FROM documents WHERE zone = ?", (zone,)).fetchone()[0]
+            print(f"reopen dry-run: zone={zone} 共 {total} 篇 / 已标记 {n} 条"
+                  + (f" / --limit={limit} 只清最近 {min(limit, total)} 篇的标记" if limit else ""))
         else:
             cur = builder.conn.execute(
-                "DELETE FROM _auto_build_meta WHERE doc_id IN "
-                "(SELECT doc_id FROM documents WHERE zone = ?)", (zone,))
+                "DELETE FROM _auto_build_meta WHERE doc_id IN (" + scope + ")", (zone,))
             builder.conn.commit()
-            print(f"reopen: zone={zone} 清除 {cur.rowcount} 条 meta 标记")
+            print(f"reopen: zone={zone} 清除 {cur.rowcount} 条 meta 标记"
+                  + (" (最近窗口)" if limit else " (整 zone)"))
         builder.close()
     elif "--ssot" in sys.argv:
         # SSOT 关系导入：默认 dry-run（审签门），--commit 才落库（auto_builder
@@ -818,6 +838,16 @@ if __name__ == "__main__":
             dry_run="--commit" not in sys.argv, deep="--deep" in sys.argv)
         import json as _json
         print(_json.dumps(report, ensure_ascii=False, indent=2))
+        builder.close()
+    elif "--batch" in sys.argv:
+        # 批量抽取: --dry-run 只出谓词分布报告 (审签门), 真跑写库
+        import json as _json
+        limit = next((int(a.split("=", 1)[1]) for a in sys.argv
+                      if a.startswith("--limit=")), 10)
+        builder = AutoBuilder()
+        builder.ensure_meta_table()
+        result = builder.run_batch(limit=limit, dry_run="--dry-run" in sys.argv)
+        print(_json.dumps(result, ensure_ascii=False, indent=2, default=str))
         builder.close()
     else:
         builder = AutoBuilder()
