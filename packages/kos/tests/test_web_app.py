@@ -782,3 +782,6 @@ def test_graph_ssot_view(monkeypatch, tmp_path: Path):
 
     r2 = client.get("/graph")  # 关视图回归: 全部实体回来
     assert "C:孤岛" in r2.text
+    # 谓词全景: SSOT 确认级 vs 共现派生 (全局口径, 两种视图都在)
+    assert "SSOT 确认级" in r.text and "共现派生" in r2.text
+    assert "works_at" in r.text and "related_to" in r2.text

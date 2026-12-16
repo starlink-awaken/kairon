@@ -1227,6 +1227,8 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
         params.append(max(20, min(limit, 300)))
         entities = [dict(r) for r in conn.execute(sql, params).fetchall()]
         relations = []
+        pred_global_ssot: list[tuple[str, int]] = []
+        pred_global_auto: list[tuple[str, int]] = []
         if entities:
             ids = [e["entity_id"] for e in entities]
             ph = ",".join("?" * len(ids))
@@ -1235,6 +1237,13 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
             if ssot:
                 rel_sql += " AND source='global-relations.md'"
             relations = [dict(r) for r in conn.execute(rel_sql, ids + ids).fetchall()]
+            # 谓词全景 (全局口径, 不受画布筛选影响): SSOT 确认级 vs 共现派生
+            pred_global_ssot = [(str(r[0]), int(r[1])) for r in conn.execute(
+                "SELECT relation_type, COUNT(*) FROM kos_relations "
+                "WHERE source='global-relations.md' GROUP BY relation_type ORDER BY 2 DESC, 1").fetchall()]
+            pred_global_auto = [(str(r[0]), int(r[1])) for r in conn.execute(
+                "SELECT relation_type, COUNT(*) FROM kos_relations "
+                "WHERE source!='global-relations.md' GROUP BY relation_type ORDER BY 2 DESC, 1 LIMIT 6").fetchall()]
     except Exception:
         entities, relations, type_counts, zone_counts, total_matched = [], [], [], [], 0
     finally:
@@ -1303,6 +1312,7 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
     svg.append("</svg>")
     ctx = {"entities": entities, "q": q, "svg": "".join(svg), "type": type, "zone": zone,
            "limit": max(20, min(limit, 300)), "ssot": int(ssot), "type_counts": type_counts, "zone_counts": zone_counts,
+           "pred_global_ssot": pred_global_ssot, "pred_global_auto": pred_global_auto,
            "total_matched": total_matched, "pred_legend": pred_legend}
     return render("graph", **ctx)
 
@@ -1759,6 +1769,20 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield '<div class="pred-legend">'
         for p, n, col in pred_legend:
             yield f'<span class="pl"><span class="dot" style="background:{col}"></span>{escape(str(p))} <span class="n">{n}</span></span>'
+        yield "</div>"
+    # 谓词全景 (全局口径): SSOT 确认级 vs 共现派生 (INC-20261215g)
+    pg_ssot = ctx.get("pred_global_ssot", [])
+    pg_auto = ctx.get("pred_global_auto", [])
+    if pg_ssot or pg_auto:
+        yield '<div class="pred-legend" style="margin-top:2px">'
+        if pg_ssot:
+            yield '<span class="pl" style="font-weight:600"><span class="dot" style="background:var(--seal)"></span>SSOT 确认级</span>'
+            for p, n in pg_ssot[:10]:
+                yield f'<span class="pl">{escape(p)} <span class="n">{n}</span></span>'
+        if pg_auto:
+            yield '<span class="pl" style="font-weight:600"><span class="dot" style="background:var(--ink3)"></span>共现派生</span>'
+            for p, n in pg_auto:
+                yield f'<span class="pl">{escape(p)} <span class="n">{n}</span></span>'
         yield "</div>"
     type_order = ["Person", "Organization", "Project", "Concept", "Event", "Document"]
     icons = {"Person": "👤", "Organization": "🏢", "Project": "📋", "Concept": "💡", "Event": "📅", "Document": "📄"}
