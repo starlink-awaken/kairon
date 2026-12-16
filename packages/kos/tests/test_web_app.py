@@ -751,3 +751,34 @@ def test_spark_helpers_shape_and_colors():
     assert 'fill="var(--ink3)"' in band and 'fill="var(--seal)"' in band
     assert 'width="30.00"' in band
     assert _spark_band([], 90, 8) == ""
+
+
+def test_graph_ssot_view(monkeypatch, tmp_path: Path):
+    """/graph ssot=1: SSOT 真实关系视图 — 实体限定关系两端, 共现关系不画 (INC-20261215g)."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+    conn = sqlite3.connect(str(tmp_path / "kos-index.sqlite"))
+    # 追加: SSOT 关系两端 (Principal/房山区卫健委) + 非 SSOT 关系端点 (C:孤岛)
+    conn.executemany(
+        "INSERT INTO kos_entities (entity_id, entity_type, label, zone, confidence) VALUES (?,?,'x','default',0.9)",
+        [("Principal", "Person"), ("房山区卫健委", "Organization"), ("C:孤岛", "Concept")])
+    conn.execute(
+        "UPDATE kos_entities SET label = entity_id WHERE entity_id IN ('Principal','房山区卫健委','C:孤岛')")
+    conn.execute(
+        "INSERT INTO kos_relations (source_id, relation_type, target_id, confidence, source, predicate) "
+        "VALUES ('Principal', 'works_at', '房山区卫健委', 0.95, 'global-relations.md', 'works_at')")
+    conn.execute(
+        "INSERT INTO kos_relations (source_id, relation_type, target_id, confidence, source, predicate) "
+        "VALUES ('Principal', 'related_to', 'C:孤岛', 0.48, 'auto', 'related_to')")
+    conn.commit()
+    conn.close()
+
+    r = client.get("/graph", params={"ssot": 1})
+    assert r.status_code == 200
+    assert "SSOT 真实关系" in r.text
+    assert "Principal" in r.text and "房山区卫健委" in r.text
+    assert "C:孤岛" not in r.text  # 非 SSOT 关系两端被排除
+
+    r2 = client.get("/graph")  # 关视图回归: 全部实体回来
+    assert "C:孤岛" in r2.text

@@ -1179,8 +1179,13 @@ def _db_conn() -> sqlite3.Connection:
 
 
 @app.get("/graph", response_class=HTMLResponse, response_model=None)
-async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 120) -> Any:
-    """图谱页 v2 — 类型/zone 双维筛选 + 谓词着色 + hover 高亮 (12-14 可视化缺口修复)."""
+async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 120,
+                     ssot: int = 0) -> Any:
+    """图谱页 v2 — 类型/zone 双维筛选 + 谓词着色 + hover 高亮 (12-14 可视化缺口修复).
+
+    ssot=1: SSOT 真实关系视图 — 实体限定为 global-relations.md 关系引用的两端,
+    关系只画 source='global-relations.md' (works_at/manages 等高置信谓词不被
+    related_to 共现巨网淹没, INC-20261215g)."""
     conn = None
     entities: list[dict[str, Any]] = []
     relations: list[dict[str, Any]] = []
@@ -1208,6 +1213,10 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
         if zone:
             conds.append("e.zone = ?")
             params.append(zone)
+        if ssot:
+            conds.append(
+                "e.entity_id IN (SELECT source_id FROM kos_relations WHERE source='global-relations.md' "
+                "UNION SELECT target_id FROM kos_relations WHERE source='global-relations.md')")
         if conds:
             sql += " WHERE " + " AND ".join(conds)
             total_matched = int(conn.execute(
@@ -1221,9 +1230,11 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
         if entities:
             ids = [e["entity_id"] for e in entities]
             ph = ",".join("?" * len(ids))
-            relations = [dict(r) for r in conn.execute(
-                "SELECT source_id, target_id, COALESCE(NULLIF(predicate,''), relation_type, 'rel') AS predicate "
-                f"FROM kos_relations WHERE source_id IN ({ph}) AND target_id IN ({ph})", ids + ids).fetchall()]
+            rel_sql = ("SELECT source_id, target_id, COALESCE(NULLIF(predicate,''), relation_type, 'rel') AS predicate "
+                       f"FROM kos_relations WHERE source_id IN ({ph}) AND target_id IN ({ph})")
+            if ssot:
+                rel_sql += " AND source='global-relations.md'"
+            relations = [dict(r) for r in conn.execute(rel_sql, ids + ids).fetchall()]
     except Exception:
         entities, relations, type_counts, zone_counts, total_matched = [], [], [], [], 0
     finally:
@@ -1291,7 +1302,7 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
                    f'<text x="{e["_x"] + 7}" y="{e["_y"] + 3}" font-size="10.5">{lbl}</text></a>')
     svg.append("</svg>")
     ctx = {"entities": entities, "q": q, "svg": "".join(svg), "type": type, "zone": zone,
-           "limit": max(20, min(limit, 300)), "type_counts": type_counts, "zone_counts": zone_counts,
+           "limit": max(20, min(limit, 300)), "ssot": int(ssot), "type_counts": type_counts, "zone_counts": zone_counts,
            "total_matched": total_matched, "pred_legend": pred_legend}
     return render("graph", **ctx)
 
@@ -1658,19 +1669,22 @@ async def doc_page(doc_id: str) -> Any:
     return HTMLResponse(render_raw("📄 " + yield_title, "".join(out)))
 
 
-def _gfilter_url(q: str, typ: str, zn: str, lim: int, **ov: Any) -> str:
+def _gfilter_url(q: str, typ: str, zn: str, lim: int, ssot: int = 0, **ov: Any) -> str:
     """graph 筛选链接: 保留其余维度, 单维切换 (URL 参数全 quote, 防 XSS 注入)."""
     parts: list[str] = []
     _q = str(ov.get("q", q))
     _t = str(ov.get("type", typ))
     _z = str(ov.get("zone", zn))
     _l = int(ov.get("limit", lim) or 120)
+    _s = int(ov.get("ssot", ssot) or 0)
     if _q:
         parts.append("q=" + quote(_q))
     if _t:
         parts.append("type=" + quote(_t))
     if _z:
         parts.append("zone=" + quote(_z))
+    if _s:
+        parts.append("ssot=1")
     parts.append(f"limit={max(20, min(_l, 300))}")
     return "/graph?" + "&".join(parts)
 
@@ -1681,6 +1695,7 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     typ = str(ctx.get("type", "") or "")
     zone = str(ctx.get("zone", "") or "")
     limit = int(ctx.get("limit", 120) or 120)
+    ssot = int(ctx.get("ssot", 0) or 0)
     type_counts = ctx.get("type_counts", [])
     zone_counts = ctx.get("zone_counts", [])
     total_matched = int(ctx.get("total_matched", 0) or 0)
@@ -1691,30 +1706,38 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield f'<input type="hidden" name="type" value="{escape(typ)}">'
     if zone:
         yield f'<input type="hidden" name="zone" value="{escape(zone)}">'
+    if ssot:
+        yield '<input type="hidden" name="ssot" value="1">'
     yield f'<input type="hidden" name="limit" value="{limit}">'
     yield f'<input name="q" value="{escape(q)}" placeholder="过滤实体…" autofocus>'
     yield '<button type="submit">过滤</button></div></form>'
-    # 筛选排: 类型 / zone 双维 + 容量档位 (链接即状态, 零 JS)
+    # 筛选排: 类型 / zone 双维 + SSOT 视图 + 容量档位 (链接即状态, 零 JS)
     if type_counts:
         yield '<div class="filter-rack"><div class="filter-row"><span class="flabel">类型</span>'
         on = "on" if not typ else ""
-        yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, type="")}">全部</a>'
+        yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, ssot, type="")}">全部</a>'
         for t, n in type_counts:
             on = "on" if t == typ else ""
-            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, type=t)}">{escape(t)}<span class="n">{n}</span></a>'
+            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, ssot, type=t)}">{escape(t)}<span class="n">{n}</span></a>'
         yield "</div>"
         if zone_counts:
             yield '<div class="filter-row"><span class="flabel">域</span>'
             on = "on" if not zone else ""
-            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, zone="")}">全部</a>'
+            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, ssot, zone="")}">全部</a>'
             for z, n in zone_counts:
                 on = "on" if z == zone else ""
-                yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, zone=z)}">{escape(z)}<span class="n">{n}</span></a>'
+                yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, ssot, zone=z)}">{escape(z)}<span class="n">{n}</span></a>'
             yield "</div>"
+        # SSOT 真实关系视图开关 (INC-20261215g): 只画 global-relations.md 高置信关系
+        yield '<div class="filter-row"><span class="flabel">关系</span>'
+        on = "on" if ssot else ""
+        yield f'<a class="fchip" href="{_gfilter_url(q, typ, zone, limit, 0)}">全部</a>'
+        yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, 1)}">SSOT 真实关系</a>'
+        yield "</div>"
         yield '<div class="filter-row"><span class="flabel">容量</span>'
         for cap in (60, 120, 240):
             on = "on" if cap == limit else ""
-            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, limit=cap)}">{cap}</a>'
+            yield f'<a class="fchip {on}" href="{_gfilter_url(q, typ, zone, limit, ssot, limit=cap)}">{cap}</a>'
         yield f'<span class="count-note" style="margin-left:8px">匹配 {total_matched} 实体 · 画布 {len(entities)}</span></div></div>'
     else:
         yield f'<p class="count-note">{len(entities)} 实体 · 同心环 = 实体类型 · 点大小 = 关联度</p>'
