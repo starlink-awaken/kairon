@@ -299,8 +299,26 @@ class HybridSearchEngine:
             return []
 
         try:
-            result = semantic_search(query, limit=limit)
+            # 预取 3x 候选做两级折叠后截 limit:
+            # 1) doc 级 — 同文档多 chunk 只保距离最短的;
+            # 2) title 级 — 同名系列文档 (快照/README/Changelog 批量生成) 只保
+            #    一条, 否则 top10 被同名五连占满, 多样性归零 (2026-12-16 实测)。
+            result = semantic_search(query, limit=limit * 3)
             results = result.get("results", [])
+            deduped: dict[str, dict] = {}
+            seen_titles: set[str] = set()
+            for r in results:
+                did = r["doc_id"]
+                ttl = r.get("title", "") or ""
+                if did in deduped:
+                    if r.get("_distance", 0) < deduped[did].get("_distance", 0):
+                        deduped[did] = r
+                    continue
+                if ttl and ttl in seen_titles:
+                    continue
+                seen_titles.add(ttl)
+                deduped[did] = r
+            results = sorted(deduped.values(), key=lambda r: r.get("_distance", 0))[:limit]
             for r in results:
                 r["source"] = "semantic"
             return results
@@ -403,8 +421,15 @@ class HybridSearchEngine:
 
         for source, source_results in results.items():
             weight = weights.get(source, 1.0)
+            # 同 doc 多 chunk 只按臂内最高位计分一次 — 语义臂按 chunk 入库,
+            # 长文档多 chunk 全命中时重复加分会让 chunk 数 (而非相关度) 决定
+            # 排序 (2026-12-16 实测「快照 回滚」同 doc 三连霸榜)。
+            seen_in_source: set[str] = set()
             for rank, doc in enumerate(source_results):
                 doc_id = doc["doc_id"]
+                if doc_id in seen_in_source:
+                    continue
+                seen_in_source.add(doc_id)
                 docs[doc_id] = doc
                 scores[doc_id] = scores.get(doc_id, 0) + weight / (k + rank + 1)
 
@@ -423,6 +448,7 @@ class HybridSearchEngine:
     ) -> list[dict]:
         """结果后处理: 去重、裁剪、格式化。"""
         seen_paths: set[str] = set()
+        seen_titles: set[str] = set()
         final: list[dict] = []
 
         for doc in results:
@@ -430,6 +456,14 @@ class HybridSearchEngine:
             if path in seen_paths:
                 continue
             seen_paths.add(path)
+            # 同名系列文档折叠 (快照/README/Changelog 批量生成同名多份):
+            # 语义臂已折, 这里兜住 keyword/graph 臂各出一份同名文档的跨臂
+            # 重复 (2026-12-16 评估集实测「孩子教育」top10 同名二连)。
+            title = doc.get("title", "")
+            if title:
+                if title in seen_titles:
+                    continue
+                seen_titles.add(title)
 
             # 清理 snippet 中的 HTML 标签
             snippet = doc.get("snippet", "")
