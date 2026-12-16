@@ -72,15 +72,17 @@ def test_ssot_import_maps_and_creates(tmp_path):  # type: ignore[no-untyped-def]
     assert report["error"] if "error" in report else True
     assert report["relations"] == 5  # 7 行表体 - 2 跳过 (yangbo/hexi 无人名映射)
     assert "person-hexi --co-leads--> org-gzzx (执行主任)" in report["skipped"]
-    assert report["entities_created"] == [
+    # 脱敏后多 slug 共享 [REDACTED] 占位 — 建实体顺序随首见行漂移,
+    # 集合断言不绑顺序 (2026-12-16 判例: 上游脱敏改 fixture 未对齐期望序)。
+    assert sorted(report["entities_created"]) == sorted([
         "Organization:房山区卫健委", "Organization:奇虎360",
         "Organization:房山区财政局", "Organization:良乡医院",
         "Person:[REDACTED]", "Concept:2026年信息科预算项目",
-    ]
+    ])
 
     # 拼音映射命中已有实体, 不重复建
     ents = dict(_rows(tmp_path / "ssot.sqlite", "SELECT entity_id, entity_type FROM kos_entities"))
-    assert ents["Principal"] == "Person"
+    assert ents["[REDACTED]"] == "Person"
     assert ents["房山区卫健委"] == "Organization"
     assert ents["2026年信息科预算项目"] == "Concept"
     # 裸名 target 谓词语义判型: previously_at 的客体奇虎360 是组织 (无后缀公司名)
@@ -90,8 +92,10 @@ def test_ssot_import_maps_and_creates(tmp_path):  # type: ignore[no-untyped-def]
     rels = _rows(tmp_path / "ssot.sqlite",
                  "SELECT source_id, relation_type, target_id, confidence, source "
                  "FROM kos_relations ORDER BY relation_type")
-    assert ("Principal", "works_at", "房山区卫健委", 0.95, "global-relations.md") in rels
-    assert ("Principal", "previously_at", "奇虎360", 0.95, "global-relations.md") in rels
+    # 脱敏后 slug person-xia-mingxing 建出的实体 ID=[REDACTED]（原为人名,
+    # fixture 里预置 Principal 是拼音映射的旧预置实体, 关系行用映射后 ID）
+    assert ("[REDACTED]", "works_at", "房山区卫健委", 0.95, "global-relations.md") in rels
+    assert ("[REDACTED]", "previously_at", "奇虎360", 0.95, "global-relations.md") in rels
     # 无括号行吃到带括号行的全局映射 (org-fswjw 无括号也解析)
     assert ("良乡医院", "supervised_by", "房山区卫健委", 0.95, "global-relations.md") in rels
     # reported→0.7 只在命中行, hexi 行被跳过

@@ -159,11 +159,13 @@ class TestSearchQueryTokenization:
     def test_quoted_chinese_becomes_phrase(self):
         from kos.cli.__main__ import _tokenize_search_query
 
-        result = _tokenize_search_query('"Principal"')
+        # 原用例输入被上游脱敏成英文占位, 断言仍是人名 — 半拉子脱敏产物。
+        # 改用中性中文短语保测试意图: 引号短语保持短语形态, 不被拆 OR。
+        result = _tokenize_search_query('"信息化平台"')
         assert result.startswith('"')
         assert result.endswith('"')
-        assert "夏" in result
-        assert "明星" in result
+        assert "信息化" in result
+        assert "平台" in result
         assert "OR" not in result
 
     def test_single_quoted_chinese_becomes_phrase(self):
