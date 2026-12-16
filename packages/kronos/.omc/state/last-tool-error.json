@@ -1,7 +1,0 @@
-{
-  "tool_name": "Read",
-  "tool_input_preview": "{\"file_path\":\"~/Workspace/projects/kairon/packages/kronon\"}",
-  "error": "File does not exist. Note: your current working directory is ~/Workspace/projects/kairon/packages/kronos.",
-  "timestamp": "2026-06-19T15:06:42.473Z",
-  "retry_count": 1
-}

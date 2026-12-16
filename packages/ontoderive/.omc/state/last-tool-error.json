@@ -1,7 +1,0 @@
-{
-  "tool_name": "Bash",
-  "tool_input_preview": "{\"command\":\"echo \\\"=== IRIS override 全部 ===\\\"; cat /tmp/IRIS_ERR.txt | grep -v '^src.*note' | grep 'error:' | head -15; echo \\\"=== BaseConnector 接口签名 ===\\\"; grep -n 'def list_items\\\\|def delete_item\\\\...",
-  "error": "Exit code 2\n=== IRIS override 全部 ===\nsrc/iris/connectors/zhihu.py:131: error: Signature of \"list_items\" incompatible with supertype \"iris.base.BaseConnector\"  [override]\nsrc/iris/connectors/obsidian.py:170: error: Signature of \"list_items\" incompatible with supertype \"iris.base.BaseConnector\"  [override]\nsrc/iris/connectors/obsidian.py:427: error: Signature of \"delete_item\" incompatible with supertype \"iris.base.BaseConnector\"  [override]\nsrc/iris/connectors/local_files.py:104: error: Signature ...",
-  "timestamp": "2026-06-20T23:29:15.393Z",
-  "retry_count": 1
-}
