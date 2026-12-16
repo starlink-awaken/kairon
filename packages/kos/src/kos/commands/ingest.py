@@ -10,6 +10,8 @@ import json
 import os
 import re
 import sys
+
+from kos.tokenize import tokenize_cn
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
@@ -134,15 +136,20 @@ def _build_record(
     if ext == ".md":
         kind = "KnowledgeCard"
         title = _first_heading(raw_text, file_path.stem)
-        body = raw_text[:8000]
+        # body 过 jieba 空格分词 — fts5 unicode61 把连续汉字当一个 token,
+        # 不分词的中文正文检索恒不可达 (2026-12-16 判例: 新卡「杀不死」零
+        # 命中而历史 ingest-command 29682 篇全是分词形态)。title 保留原文
+        # 保 web 展示可读性。
+        body = tokenize_cn(raw_text[:8000])
     elif ext == ".txt":
         kind = "RawDocument"
         title = file_path.stem
-        body = raw_text[:8000]
+        # 同 md 分支: fts5 unicode61 下不分词中文正文检索恒不可达
+        body = tokenize_cn(raw_text[:8000])
     else:
         kind = "RawDocument"
         title = file_path.stem
-        body = raw_text[:8000]
+        body = tokenize_cn(raw_text[:8000])
         try:
             parsed = json.loads(raw_text)
         except json.JSONDecodeError as exc:
