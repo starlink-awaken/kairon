@@ -1023,8 +1023,26 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     cur_type = str(ctx.get("type", "") or "")
     q = str(ctx.get("q", "") or "")
     linked = "0" if str(ctx.get("linked", "1")) == "0" else "1"
+    iso_stats = ctx.get("iso_stats") or []
     pages = max(1, (total + per - 1) // per)
     yield "<h1>🗂 实体索引</h1>"
+    if linked == "0" and iso_stats:
+        _ISO_ADVICE = {
+            "ascii": ("纯 ASCII（slug/编号）", "建议删除", "var(--seal)"),
+            "overlong": ("超长（路径/URL）", "建议删除", "var(--seal)"),
+            "cjk": ("含中文", "deep 二轮已跑，余量待 LLM 慢道", "var(--amber)"),
+            "other": ("其他（符号/emoji）", "个审", "var(--ink2)"),
+        }
+        yield '<div class="card" style="padding:12px 14px;margin:10px 0;border-left:3px solid var(--amber)">'
+        _iso_total = sum(n for _, n in iso_stats)
+        yield (f'<p class="count-note" style="margin:0 0 6px">🧹 孤岛净化参考（共 '
+               f'{_iso_total} 条 · 删除批需创造者批准）</p>')
+        for cls, n in iso_stats:
+            name, advice, color = _ISO_ADVICE.get(cls, (cls, "个审", "var(--ink2)"))
+            yield (f'<p style="font-size:11.5px;margin:2px 0">'
+                   f'<b style="color:{color}">{name}</b> · {n} 条 · '
+                   f'<span style="color:var(--ink3)">{advice}</span></p>')
+        yield "</div>"
     yield (f'<p class="count-note">库内共 <b>{total}</b> 个实体'
            + (f'（类型 <b>{escape(cur_type)}</b>）' if cur_type else "")
            + (f'（含关键词 <b>{escape(q)}</b>）' if q else "")
@@ -1646,9 +1664,22 @@ async def entities_page(type: str = "", q: str = "", page: int = 1, linked: str 
     total = 0
     page = max(1, int(page or 1))
     per = 60
+    iso_stats: list[tuple[str, int]] = []
     conn = None
     try:
         conn = _db_conn()
+        if linked == "0":
+            iso_stats = [
+                (str(k), int(n)) for k, n in conn.execute(
+                    """SELECT CASE
+                           WHEN length(e.label) >= 30 THEN 'overlong'
+                           WHEN e.label GLOB '[A-Za-z0-9_-]*' AND e.label NOT GLOB '*[一-鿿]*' THEN 'ascii'
+                           WHEN e.label GLOB '*[一-鿿]*' THEN 'cjk'
+                           ELSE 'other' END AS cls, COUNT(*)
+                       FROM kos_entities e
+                       WHERE e.entity_type='Concept' AND NOT EXISTS (
+                           SELECT 1 FROM kos_entity_docs ed WHERE ed.entity_id = e.entity_id)
+                       GROUP BY 1 ORDER BY 2 DESC""").fetchall()]
         types = [
             {"type": str(t), "count": int(n)}
             for t, n in conn.execute(
@@ -1690,7 +1721,7 @@ async def entities_page(type: str = "", q: str = "", page: int = 1, linked: str 
     finally:
         if conn is not None:
             conn.close()
-    return render("entities", types=types, rows=rows, total=total, page=page, per=per, type=type, q=q, linked=linked)
+    return render("entities", types=types, rows=rows, total=total, page=page, per=per, type=type, q=q, linked=linked, iso_stats=iso_stats)
 
 
 @app.get("/doc", response_class=HTMLResponse, response_model=None)
