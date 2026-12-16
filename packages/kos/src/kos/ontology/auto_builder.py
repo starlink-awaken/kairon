@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 import sqlite3
 from datetime import datetime
 from typing import Any
@@ -452,6 +453,11 @@ class AutoBuilder:
     SSOT_ROLE_WORDS = ("联系人", "责任人", "专管员", "书记", "副校长", "分管",
                        "一把手", "战略层", "对接", "理事长", "职称", "职务",
                        "三级综合", "三级甲等", "二级综合", "一级综合")
+    # 裸名以职务词结尾 = 职务不是机构（「区委书记」「中心主任」「大学城管
+    # 委会主任」——含「委/中心/管委会」能过机构词校验但是伪组织, 2026-12-16
+    # dry-run 审签第三次抓出）
+    SSOT_ROLE_SUFFIXES = ("一把手", "董事长", "书记", "主任", "校长", "副校长",
+                          "理事长", "负责人")
     # 括号段缺机构词 → 是关系/时间/项目说明（借调关系/2026-04-13~），丢弃回落映射
     SSOT_ORG_MARKERS = ("医院", "委", "局", "中心", "公司", "大学", "学院", "集团",
                         "管委会", "研究院", "银行", "协会", "基金会", "门诊")
@@ -469,6 +475,16 @@ class AutoBuilder:
                 name = head.strip()
         if not any(w in name for w in cls.SSOT_ORG_MARKERS):
             return ""
+        if name.endswith(cls.SSOT_ROLE_SUFFIXES):
+            # 「产投集团董事长」「卫健委一把手」——职务后缀前的部分若仍是
+            # 完整机构名 (长度>=3 且含机构词) 则剥后缀留机构; 纯职务 (「区委
+            # 书记」剥完「区委」太短) 丢弃
+            for suf in cls.SSOT_ROLE_SUFFIXES:
+                if name.endswith(suf):
+                    stem = name[: -len(suf)].strip()
+                    if len(stem) >= 3 and any(w in stem for w in cls.SSOT_ORG_MARKERS):
+                        return stem
+                    return ""
         return name
 
     @classmethod
@@ -481,6 +497,17 @@ class AutoBuilder:
         return tok.strip(), None
 
     def import_ssot_relations(self, dry_run: bool = False) -> dict[str, Any]:
+        # 真名映射走运行时数据文件 <KOS_HOME>/config/ssot-person-map.json
+        # (KOS_HOME 不入 git, 代码仓保持脱敏基座; 2026-12-16 判例: 开源脱敏
+        # 后往代码写真名 = 打回脱敏). 文件缺席时维持代码默认不动.
+        import json as _json
+        _map_file = Path(str(self.db_path)).parent / "config" / "ssot-person-map.json"
+        try:
+            _file_map = {k: v for k, v in _json.loads(
+                _map_file.read_text(encoding="utf-8")).items() if not k.startswith("_")}
+            self.SSOT_PERSON_MAP = {**dict(self.SSOT_PERSON_MAP), **_file_map}
+        except (FileNotFoundError, ValueError):
+            pass
         """导入 global-relations.md 的 SSOT 关系表（幂等，INSERT OR REPLACE）。
 
         dry_run=True 只产出报告不落库（真跑前置审签门，沿用 run_batch 判例）。
@@ -754,7 +781,28 @@ class AutoBuilder:
 if __name__ == "__main__":
     import sys
 
-    if "--ssot" in sys.argv:
+    if "--reopen" in sys.argv:
+        # 选择性重开: 只清指定 zone 的 _auto_build_meta (列名死局时代假标记),
+        # 历史真标记与其它 zone 不动。--zone 必填; 配合 --dry-run 先看将清
+        # 多少行, 不带 --dry-run 直接清。
+        zone = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--zone=")), "")
+        if not zone:
+            print("--reopen 需要 --zone=<zone>")
+            sys.exit(2)
+        builder = AutoBuilder()
+        if "--dry-run" in sys.argv:
+            n = builder.conn.execute(
+                "SELECT COUNT(*) FROM _auto_build_meta ab JOIN documents d "
+                "ON d.doc_id = ab.doc_id WHERE d.zone = ?", (zone,)).fetchone()[0]
+            print(f"reopen dry-run: zone={zone} 将清除 {n} 条 meta 标记")
+        else:
+            cur = builder.conn.execute(
+                "DELETE FROM _auto_build_meta WHERE doc_id IN "
+                "(SELECT doc_id FROM documents WHERE zone = ?)", (zone,))
+            builder.conn.commit()
+            print(f"reopen: zone={zone} 清除 {cur.rowcount} 条 meta 标记")
+        builder.close()
+    elif "--ssot" in sys.argv:
         # SSOT 关系导入：默认 dry-run（审签门），--commit 才落库（auto_builder
         # 真跑属既有授权写面，INC-20261215g）
         builder = AutoBuilder()
