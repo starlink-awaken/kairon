@@ -494,7 +494,7 @@ def test_root_hero_shows_onboarding_chips(monkeypatch, tmp_path: Path):
     assert "试试从这些开始" in response.text
     for word in ("Principal", "知识管理", "孩子教育", "家庭旅行", "读书方法", "体检报告"):
         assert word in response.text
-    assert 'href="/?q=%E5%A4%8F%E6%98%8E%E6%98%9F"' in response.text
+    assert 'href="/?q=Principal"' in response.text
 
 
 # ── v2 页面测试 (onto-w2: graph 筛选 / entity 三区 / modeling / donut / 徽章) ──

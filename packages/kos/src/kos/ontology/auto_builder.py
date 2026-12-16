@@ -425,7 +425,7 @@ class AutoBuilder:
     SSOT_DOC_SUFFIX = "关系/global-relations.md"
     SSOT_SOURCE = "global-relations.md"
     SSOT_PERSON_MAP = {
-        "person-xia-mingxing": "Principal", "person-qin-zhangyao": "[REDACTED]",
+        "person-xia-mingxing": "[REDACTED]", "person-qin-zhangyao": "[REDACTED]",
         "person-xia-dengfeng": "[REDACTED]", "person-wang-shuhui": "[REDACTED]",
         "person-zhang-xiuying": "[REDACTED]", "person-qin-lianhe": "[REDACTED]",
         "person-yao-xiaochun": "[REDACTED]", "person-xia-rui": "[REDACTED]",

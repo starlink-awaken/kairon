@@ -49,7 +49,7 @@ app = FastAPI(title="KOS Dashboard", version="2.0")
 
 # Onboarding 示例芯片 (词与 URL 编码照抄 docs/onboarding-content.md, 2026-12-14 真库实测)
 _ONBOARDING_CHIPS: list[tuple[str, str]] = [
-    ("Principal", "%E5%A4%8F%E6%98%8E%E6%98%9F"),
+    ("Principal", "Principal"),
     ("知识管理", "%E7%9F%A5%E8%AF%86%E7%AE%A1%E7%90%86"),
     ("孩子教育", "%E5%AD%A9%E5%AD%90%E6%95%99%E8%82%B2"),
     ("家庭旅行", "%E5%AE%B6%E5%BA%AD%E6%97%85%E8%A1%8C"),

@@ -27,7 +27,7 @@ from kos._default_workspace_config import (  # noqa: E402
     get_workspace_manifest,
 )
 
-REAL_WORKSPACE = "~/Workspace"
+REAL_WORKSPACE = os.path.expanduser("~/Workspace")
 
 
 class TestD2WorkspaceZoneIsolation:

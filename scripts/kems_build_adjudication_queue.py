@@ -97,7 +97,7 @@ def main() -> int:
     parser.add_argument(
         "--docs-root",
         type=Path,
-        default=Path(os.environ.get("BOS_DOCS_ROOT", "~/Documents")),
+        default=Path(os.environ.get("BOS_DOCS_ROOT", os.path.expanduser("~/Documents"))),
     )
     parser.add_argument("--output", required=True, type=Path, help="redacted adjudication JSONL")
     parser.add_argument("--scenario-id", default=DEFAULT_SCENARIO_ID)

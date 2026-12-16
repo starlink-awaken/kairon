@@ -250,7 +250,7 @@ def _auto_discover_metadata(conn: sqlite3.Connection, now: str) -> int:
             workspace_root = parent
             break
     if not workspace_root:
-        workspace_root = Path("~/Workspace")
+        workspace_root = Path.home() / "Workspace"
 
     # 2. 自动提取 docs/project-registry.yaml (项目与微服务席位)
     registry_path = workspace_root / "docs/project-registry.yaml"

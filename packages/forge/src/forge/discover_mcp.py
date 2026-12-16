@@ -58,7 +58,7 @@ def probe_agora_backends() -> list[dict]:
     """扫描 agora 已注册的 MCP backends (runtime config + bos-services.yaml)."""
     candidates = [
         Path.home() / ".agora" / "agora-proxy-services.json",
-        Path("~/Workspace/projects/agora/etc/bos-services.yaml"),
+        Path.home() / "Workspace" / "projects" / "agora" / "etc" / "bos-services.yaml",
     ]
     found: list[dict] = []
     for svc_path in candidates:

@@ -23,7 +23,7 @@ def _resolve_placeholders(val: Any) -> Any:
             workspace_root = str(Path(kos_home) / "workspace")
         else:
             # Dynamic search for main Workspace root (must contain .omo/_truth or project-registry)
-            workspace_root = "~/Workspace"
+            workspace_root = str(Path.home() / "Workspace")
             p = Path(__file__).resolve()
             for parent in p.parents:
                 if (parent / "docs/project-registry.yaml").is_file():
