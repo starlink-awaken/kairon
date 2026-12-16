@@ -441,19 +441,42 @@ def build_index(domain: str | None = None, incremental: bool = False) -> dict:
     if incremental and VECTOR_TABLE in db.table_names() and not embed_meta_matches():
         print("  向量表由别的嵌入模型构建, 增量退化为全量重建", file=sys.stderr)
         incremental = False
-    existing_ids: set[str] = set()
+    existing_counts: dict[str, int] = {}
     if incremental and VECTOR_TABLE in db.table_names():
         try:
             tbl = db.open_table(VECTOR_TABLE)
             # Batch fetch existing doc_ids (limit to avoid memory issues)
             existing_rows = tbl.search().select(["doc_id"]).to_list()
-            existing_ids = {r["doc_id"] for r in existing_rows}
+            # 内容变更检测: 同 doc_id 重灌 (upsert) 后 chunk 计数变化 = 内容变
+            # 了 = 需要重嵌。旧判定只看 doc_id 存在 → 文档更新后语义向量永久
+            # 陈旧 (2026-12-16 判例: 手册卡 J8-J12 追加后增量 build 全 skip)。
+            # 已知边界: 小改文本 chunk 数不变时漏检 — 彻底修需向量表存内容
+            # hash, 另立任务。
+            from collections import Counter
+            existing_counts = dict(Counter(r["doc_id"] for r in existing_rows))
         except Exception:
             pass
 
-    # Filter to process
-    docs_to_process = [d for d in docs if d["doc_id"] not in existing_ids and d.get("status") != "garbled"]
+    def _expected_chunks(d: dict) -> int:
+        return len(_chunk_text(f"{d['title'] or ''}\n{d['body'] or ''}"))
+
+    # Filter to process: 新 doc 或 chunk 计数变化的 doc (内容变更)
+    docs_to_process = [
+        d for d in docs
+        if existing_counts.get(d["doc_id"]) != _expected_chunks(d)
+        and d.get("status") != "garbled"]
     skipped = total_docs - len(docs_to_process)
+
+    # 变更 doc 先删旧行, 避免新旧 chunk 并存导致同 doc 多版本向量
+    if incremental and docs_to_process and existing_counts:
+        stale_ids = [d["doc_id"] for d in docs_to_process if d["doc_id"] in existing_counts]
+        if stale_ids:
+            try:
+                tbl = db.open_table(VECTOR_TABLE)
+                for sid in stale_ids:
+                    tbl.delete(f'doc_id = "{sid}"')
+            except Exception as exc:  # noqa: BLE001
+                print(f"    stale vector delete failed: {exc}", file=sys.stderr)
 
     if not docs_to_process:
         return {
