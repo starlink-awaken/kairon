@@ -211,3 +211,60 @@ def test_link_concept_islands_filters(tmp_path):
     assert r["linked_entities"] == 0
     assert r["skipped_low_hits"] == 1
     b.close()
+
+
+def test_link_islands_deep_bigram(tmp_path):  # type: ignore[no-untyped-def]
+    """deep 二轮: 全词 AND 命中不足的 label 用前两 token bigram 降级再搜.
+
+    fixture: label「全局架构差额分析」jieba 切 [全局 架构 差额 分析],
+    全词 AND 在库内 0 命中 (「差额」「分析」没文档提), 但「全局 架构」
+    bigram 在 2 篇文档命中 — deep=True 链 2 条 relevance<=0.5;
+    deep=False 走首轮直接 low_hits 跳过零链.
+    """
+    import sqlite3
+
+    from kos.ontology.auto_builder import AutoBuilder
+
+    db = str(tmp_path / "deep.sqlite")
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE documents (doc_id TEXT PRIMARY KEY, title TEXT, body TEXT,
+                                kind TEXT, zone TEXT, updated_at TEXT);
+        CREATE VIRTUAL TABLE documents_fts USING fts5(doc_id, title, body);
+        CREATE TABLE kos_entities (entity_id TEXT PRIMARY KEY, entity_type TEXT, label TEXT,
+                                   confidence REAL DEFAULT 1.0);
+        CREATE TABLE kos_entity_docs (entity_id TEXT, doc_id TEXT, relevance REAL DEFAULT 0.5,
+                                      PRIMARY KEY (entity_id, doc_id));
+    """)
+    docs = [
+        ("x1", "全局 架构 总览", "全局 架构 的 分层 设计 原则 与 落地"),
+        ("x2", "全局 架构 实录", "全局 架构 迭代 的 记录 与 复盘"),
+    ]
+    conn.executemany(
+        "INSERT INTO documents VALUES (?,?,?,?,?,?)",
+        [(d[0], d[1], d[2], "note", "genesis", "20261216000000") for d in docs])
+    conn.executemany("INSERT INTO documents_fts VALUES (?,?,?)", docs)
+    conn.execute("INSERT INTO kos_entities VALUES ('C:deep1', 'Concept', '全局架构差额分析', 0.7)")
+    conn.commit()
+    conn.close()
+
+    # deep=False: 全词 [全局 架构 差额 分析] AND 0 命中 → low_hits 跳过, 零链
+    b = AutoBuilder(db_path=db)
+    plain = b.link_concept_islands(dry_run=False, deep=False)
+    b.close()
+    assert plain["skipped_low_hits"] >= 1 and plain["links"] == 0
+
+    # deep=True: bigram [全局 架构] 命中 2 → 链 2 条, relevance <= 0.5
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM kos_entity_docs")
+    conn.commit()
+    conn.close()
+    b = AutoBuilder(db_path=db)
+    deep = b.link_concept_islands(dry_run=False, deep=True)
+    b.close()
+    assert deep["deep"]["links"] == 2
+    conn = sqlite3.connect(db)
+    rels = conn.execute(
+        "SELECT relevance FROM kos_entity_docs WHERE entity_id='C:deep1'").fetchall()
+    conn.close()
+    assert len(rels) == 2 and all(0 <= r[0] <= 0.5 for r in rels)

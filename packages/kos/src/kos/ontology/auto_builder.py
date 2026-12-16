@@ -605,8 +605,18 @@ class AutoBuilder:
     LINK_MIN_DOC_HITS = 3
     LINK_MAX_DOC_HITS = 2000
     LINK_PER_ENTITY = 5
+    # deep 二轮: 全词 AND 命中不足的中文 label, 用前两 token bigram 降级再
+    # 搜一次 (「全局架构差额分析」全词 0 命中, 「全局 架构」命中 2+). 命中门
+    # 放低到 2, relevance 上限压到 0.5 — 低置信链进 gra 臂够用, 不冒充主判定.
+    LINK_DEEP_MIN_HITS = 2
+    LINK_DEEP_MAX_DOC_HITS = 500
+    LINK_DEEP_RELEVANCE_MAX = 0.5
+    # deep 二轮两道垃圾门: bigram 含虚词 (「工位 与」= 匹配所有含「与」的文
+    # 档) 与 title-clone 形态 (「ADR: xxx」「Team: xxx」是卡名不是概念)
+    LINK_STOP_TOKENS = {"的", "与", "和", "及", "或", "在", "为", "对", "中", "之"}
+    _DEEP_CLONE_RE = re.compile(r"^[A-Za-z]+ *[:：]")
 
-    def link_concept_islands(self, dry_run: bool = True) -> dict[str, Any]:
+    def link_concept_islands(self, dry_run: bool = True, deep: bool = False) -> dict[str, Any]:
         """给无文档关联的 Concept 实体回填 kos_entity_docs (gra 臂供血).
 
         背景: 历史列名死局时期 run_batch 标记了全库 meta 却没写关联, 存量
@@ -617,7 +627,9 @@ class AutoBuilder:
         stats: dict[str, Any] = {
             "islands": 0, "linked_entities": 0, "links": 0,
             "skipped_low_hits": 0, "skipped_broad": 0, "sample": [],
+            "deep": {"linked_entities": 0, "links": 0, "sample": []},
         }
+        low_hits_queue: list[tuple[Any, list[str]]] = []
         islands = self.conn.execute(
             """SELECT entity_id, label FROM kos_entities e
                WHERE e.entity_type = 'Concept' AND length(e.label) >= 2
@@ -659,6 +671,8 @@ class AutoBuilder:
                 continue
             if total < self.LINK_MIN_DOC_HITS:
                 stats["skipped_low_hits"] += 1
+                if deep and len(toks) >= 2:
+                    low_hits_queue.append((ent, toks))
                 continue
             if total > self.LINK_MAX_DOC_HITS:
                 stats["skipped_broad"] += 1
@@ -682,6 +696,51 @@ class AutoBuilder:
                     [(ent["entity_id"], r["doc_id"],
                       min(0.8, max(0.3, 0.3 + 0.5 * (r["rank"] / max_rank))))
                      for r in rows])
+        # deep 二轮: 全词命中不足的 label 用前两 token bigram 降级再搜.
+        for ent, toks in low_hits_queue:
+            if self._DEEP_CLONE_RE.match(ent["label"]):
+                continue
+            if any(t in self.LINK_STOP_TOKENS for t in toks[:2]):
+                continue
+            # 单字 token 在 3 万篇库必泛 (「一」「下」命中数百) — bigram 任一
+            # token 单字即跳
+            if any(len(t) < 2 for t in toks[:2]):
+                continue
+            match = " ".join(f'"{t}"' for t in toks[:2])
+            try:
+                rows = self.conn.execute(
+                    """SELECT d.doc_id, f.rank FROM documents_fts f
+                       JOIN documents d ON d.doc_id = f.doc_id
+                       WHERE documents_fts MATCH ?
+                       ORDER BY f.rank DESC LIMIT ?""",
+                    (match, self.LINK_PER_ENTITY),
+                ).fetchall()
+                total = self.conn.execute(
+                    "SELECT COUNT(*) FROM documents_fts WHERE documents_fts MATCH ?",
+                    (match,),
+                ).fetchone()[0]
+            except sqlite3.OperationalError:
+                continue
+            # bigram 泛碰撞挡 (「Team kos」类 title-clone 实体命中 1424 篇 —
+            # 挂 top5 对 gra 臂纯噪声), deep 上限比首轮更严
+            if total < self.LINK_DEEP_MIN_HITS or total > self.LINK_DEEP_MAX_DOC_HITS:
+                continue
+            if not rows:
+                continue
+            stats["deep"]["linked_entities"] += 1
+            stats["deep"]["links"] += len(rows)
+            if len(stats["deep"]["sample"]) < 8:
+                stats["deep"]["sample"].append(
+                    {"label": ent["label"], "doc_hits": total, "bigram": toks[:2]})
+            if not dry_run:
+                max_rank = rows[0]["rank"] if rows[0]["rank"] > 0 else 1.0
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO kos_entity_docs (entity_id, doc_id, relevance) "
+                    "VALUES (?, ?, ?)",
+                    [(ent["entity_id"], r["doc_id"],
+                      min(self.LINK_DEEP_RELEVANCE_MAX,
+                          max(0.25, 0.25 + 0.25 * (r["rank"] / max_rank))))
+                     for r in rows])
         if not dry_run:
             self.conn.commit()
         return stats
@@ -704,9 +763,11 @@ if __name__ == "__main__":
         print(_json.dumps(report, ensure_ascii=False, indent=2))
         builder.close()
     elif "--link-islands" in sys.argv:
-        # 概念孤岛补链：默认 dry-run（审签门），--commit 才落库
+        # 概念孤岛补链：默认 dry-run（审签门），--commit 才落库；--deep 开
+        # bigram 降级二轮（低置信链，relevance 上限 0.5）
         builder = AutoBuilder()
-        report = builder.link_concept_islands(dry_run="--commit" not in sys.argv)
+        report = builder.link_concept_islands(
+            dry_run="--commit" not in sys.argv, deep="--deep" in sys.argv)
         import json as _json
         print(_json.dumps(report, ensure_ascii=False, indent=2))
         builder.close()
