@@ -61,7 +61,7 @@ EVAL_CASES: list[tuple[str, str, str]] = [
 
 
 def _engine():
-    os.environ.setdefault("KOS_HOME", "/Users/xiamingxing/Workspace/data/kos")
+    os.environ.setdefault("KOS_HOME", os.path.expanduser("~/Workspace/data/kos"))
     from kos.hybrid_search import HybridSearchEngine
 
     return HybridSearchEngine()
