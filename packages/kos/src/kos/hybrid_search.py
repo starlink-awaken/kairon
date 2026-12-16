@@ -330,12 +330,20 @@ class HybridSearchEngine:
     def _graph_search(self, query: str, limit: int) -> list[dict]:
         """基于实体关系的图谱遍历检索。"""
         try:
-            # 1. 找到查询匹配的实体
+            # 1. 找到查询匹配的实体。
+            # 匹配分两档: label 含 query (具体名命中) 优先于 query 含 label
+            # (短 label 极易成为任意 query 的子串 — 2026-12-16 实测单字数字
+            # label「6」「2」蹭进「车辆保险」query 的 gra 臂 top5)。
+            # 长度门槛 + 按 label 长度降序: 更长的 label 更具体, 优先遍历。
             entities = self.conn.execute(
-                """SELECT entity_id, label, entity_type FROM kos_entities
-                   WHERE label LIKE ? OR ? LIKE '%' || label || '%'
+                """SELECT entity_id, label, entity_type,
+                          CASE WHEN label LIKE ? THEN 1 ELSE 2 END AS match_tier
+                   FROM kos_entities
+                   WHERE (label LIKE ? OR ? LIKE '%' || label || '%')
+                     AND length(label) >= 2
+                   ORDER BY match_tier, length(label) DESC
                    LIMIT 5""",
-                (f"%{query}%", query),
+                (f"%{query}%", f"%{query}%", query),
             ).fetchall()
 
             if not entities:
