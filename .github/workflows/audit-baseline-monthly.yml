@@ -4,6 +4,9 @@ name: kairon-audit-baseline-monthly
 # 目标: 跑 tools/audit.sh 检查 kairon-utils AppendOnlyLog + ContentVersionTracker + eidos 迁移状态
 # 触发: 每月 1 号 01:00 UTC
 
+permissions:
+  contents: read
+
 on:
   schedule:
     - cron: "0 1 1 * *"
