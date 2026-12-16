@@ -556,6 +556,34 @@ def _zone_bg(z: str, i: int = 0) -> str:
     return _ZONE_BG.get(z, ["var(--plum)", "var(--teal)", "var(--ink2)"][i % 3])
 
 
+def _spark_path(vals: list, w: int, h: int) -> str:  # type: ignore[no-untyped-def]
+    """时序折线 SVG path (归一化, 上下 2px 边距; 峰值拉满防平线)."""
+    if not vals:
+        return ""
+    mx, mn = max(vals), min(vals)
+    span = (mx - mn) or 1
+    n = len(vals)
+    pts = [
+        f"{i * (w - 2) / max(n - 1, 1) + 1:.1f},{h - 2 - (v - mn) / span * (h - 4):.1f}"
+        for i, v in enumerate(vals)
+    ]
+    return "M" + " L".join(pts)
+
+
+def _spark_band(flags: list, w: int, h: int) -> str:  # type: ignore[no-untyped-def]
+    """主面状态色带: 每轮一格竖条, ok=中性墨 fail=seal (状态色只表状态)."""
+    if not flags:
+        return ""
+    n = len(flags)
+    out = []
+    for i, ok in enumerate(flags):
+        fill = "var(--ink3)" if ok else "var(--seal)"
+        out.append(
+            f'<rect x="{i * w / n:.2f}" y="0" width="{w / n:.2f}" height="{h}" '
+            f'fill="{fill}" opacity="{0.3 if ok else 0.85}"/>')
+    return "".join(out)
+
+
 def _donut_block(dist: list, title: str) -> str:  # type: ignore[no-untyped-def]
     """域分布 SVG 环形图: 服务端算弧段, stroke-dasharray 分段, 零 JS."""
     total = sum(n for _, n in dist) or 1
@@ -1329,6 +1357,9 @@ async def patrol_page() -> Any:
             _n = len(_rows)
             _ok = sum(1 for r in _rows if r.get("main_ok"))
             _ms = sorted(int(r.get("round_ms") or 0) for r in _rows if r.get("round_ms"))
+            # 24h 趋势 sparkline（零 JS SVG）：耗时折线（时序原序）+ 主面状态色带
+            _ms_seq = [int(r.get("round_ms") or 0) for r in _rows]
+            _ok_seq = [bool(r.get("main_ok")) for r in _rows]
             hb = {
                 "rounds": _n,
                 "ok_rate": round(_ok / _n * 100, 1),
@@ -1337,6 +1368,8 @@ async def patrol_page() -> Any:
                 "last_ts": str(_rows[-1].get("ts") or "")[11:16],
                 "p11": str(_rows[-1].get("p11_status") or "—"),
                 "mirror": str(_rows[-1].get("mirror") or ""),
+                "spark_ms": _spark_path(_ms_seq, 260, 30),
+                "spark_band": _spark_band(_ok_seq, 260, 8),
             }
     except Exception:
         hb = {}
@@ -1779,6 +1812,12 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield f'<div>最近心跳 <b>{escape(hb.get("last_ts") or "—")}</b></div>'
         yield f'<div>镜像一致性 <b style="color:{_p11_color}">{escape(_p11)}</b></div>'
         yield "</div>"
+        if hb.get("spark_ms"):
+            yield (f'<div style="margin:8px 0 2px"><svg width="260" height="30" viewBox="0 0 260 30" '
+                   f'role="img" aria-label="24 小时轮耗时趋势"><path d="{hb["spark_ms"]}" fill="none" '
+                   f'stroke="var(--ink2)" stroke-width="1"/></svg>'
+                   f'<svg width="260" height="8" viewBox="0 0 260 8" role="img" '
+                   f'aria-label="24 小时主面状态色带">{hb["spark_band"]}</svg></div>')
         if hb.get("mirror"):
             yield f'<p class="count-note" style="margin:6px 0 0">{escape(hb["mirror"])}</p>'
     else:

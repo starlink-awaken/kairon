@@ -734,3 +734,20 @@ def test_doc_page_no_sections_when_isolated(monkeypatch, tmp_path: Path):
     assert r2.status_code == 200
     assert "关联实体" not in r2.text
     assert "实体关系" not in r2.text
+
+
+def test_spark_helpers_shape_and_colors():
+    """sparkline 纯函数: 折线归一化 + 状态色带只表状态 (三铁律)."""
+    from kos.web.app import _spark_band, _spark_path
+
+    # 折线: 空输入空串; 单点退化不炸; 等差序列归一化上下边界 (28→2)
+    assert _spark_path([], 260, 30) == ""
+    assert _spark_path([5], 260, 30).startswith("M1.0,")
+    assert _spark_path([0, 50, 100], 260, 30) == "M1.0,28.0 L130.0,15.0 L259.0,2.0"
+
+    # 色带: ok=中性墨低透明, fail=seal 高亮; 格宽=总宽/轮数
+    band = _spark_band([True, False, True], 90, 8)
+    assert band.count("<rect") == 3
+    assert 'fill="var(--ink3)"' in band and 'fill="var(--seal)"' in band
+    assert 'width="30.00"' in band
+    assert _spark_band([], 90, 8) == ""
