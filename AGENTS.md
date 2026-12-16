@@ -9,25 +9,25 @@ owner: governance-team
 
 # AGENTS.md — kairon
 
-    > Scope: project-local developer guide for `kairon`.
-    > Workspace rules live in [`https://github.com/starlink-awaken/omostation/blob/main/AGENTS.md`](https://github.com/starlink-awaken/omostation/blob/main/AGENTS.md); project metadata lives in [`https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../docs/project-registry.yaml).
+> Scope: project-local developer guide for `kairon`.
+> Workspace rules live in [`https://github.com/starlink-awaken/omostation/blob/main/AGENTS.md`](https://github.com/starlink-awaken/omostation/blob/main/AGENTS.md); project metadata lives in [`https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../docs/project-registry.yaml).
 
-    ## Role
+## Role
 
-    - Layer: L2
-    - Stack: Python / uv workspace / pytest
-    - Responsibility: 知识工程与研究引擎 monorepo
+- Layer: L2
+- Stack: Python / uv workspace / pytest
+- Responsibility: 知识工程与研究引擎 monorepo
 
-    Do not copy volatile facts such as test counts, tool counts, service counts, ports, or current health into this file.
+Do not copy volatile facts such as test counts, tool counts, service counts, ports, or current health into this file.
 
-    ## Before Editing
+## Before Editing
 
-    1. Read this file and [`CLAUDE.md`](CLAUDE.md) when it exists.
-    2. Check `git status --short` inside this project and at the workspace root.
-    3. Read the specific source or tests you are about to change.
-    4. Prefer project-local commands and targeted tests.
+1. Read this file and [`CLAUDE.md`](CLAUDE.md) when it exists.
+2. Check `git status --short` inside this project and at the workspace root.
+3. Read the specific source or tests you are about to change.
+4. Prefer project-local commands and targeted tests.
 
-    ## Commands
+## Commands
 
     ```bash
     uv sync
@@ -35,33 +35,33 @@ make test-diff
 make lint
     ```
 
-    ## Key Files
+## Key Files
 
-    - `pyproject.toml`
+- `pyproject.toml`
 - `packages/`
 - `packages/kos/`
 - `packages/eidos/`
 - `packages/minerva/`
 - `packages/ontoderive/`
 
-    ## Gotchas
+## Gotchas
 
-    - `包清单和数量以 https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml 与 pyproject.toml 为准。`
+- `包清单和数量以 https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml 与 pyproject.toml 为准。`
 - 修改单包优先 make test-diff，跨包契约变更再扩大测试。
 - 不要把派生日志或运行快照写进长期说明文档。
 
-    ## Verification
+## Verification
 
-    - Documentation-only changes: run `uv run --with "pyyaml" python "https://github.com/starlink-awaken/omostation/blob/main/bin/ssot/doc-ssot-lint.py" --json` from this project or from the workspace root.
-    - Code changes: run the narrowest relevant project test first, then broaden if shared contracts changed.
-    - Cross-layer behavior: verify the caller and the callee, not just the touched module.
+- Documentation-only changes: run `uv run --with "pyyaml" python "https://github.com/starlink-awaken/omostation/blob/main/bin/ssot/doc-ssot-lint.py" --json` from this project or from the workspace root.
+- Code changes: run the narrowest relevant project test first, then broaden if shared contracts changed.
+- Cross-layer behavior: verify the caller and the callee, not just the touched module.
 
-    ## SSOT Pointers
+## SSOT Pointers
 
-    - Workspace architecture: [`https://github.com/starlink-awaken/omostation/blob/main/ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/../ARCHITECTURE.md)
-    - Layer index: [`https://github.com/starlink-awaken/omostation/blob/main/LAYER-INDEX.md`](https://github.com/starlink-awaken/omostation/blob/main/../LAYER-INDEX.md)
-    - Project metadata: [`https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../docs/project-registry.yaml)
-    - Runtime state: [`https://github.com/starlink-awaken/omostation/blob/main/.omo/state/system.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../.omo/state/system.yaml)（运行态文件，未入库；按需用 `bin/gac/materialize-system-state.py` 物化）
+- Workspace architecture: [`https://github.com/starlink-awaken/omostation/blob/main/ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/../ARCHITECTURE.md)
+- Layer index: [`https://github.com/starlink-awaken/omostation/blob/main/LAYER-INDEX.md`](https://github.com/starlink-awaken/omostation/blob/main/../LAYER-INDEX.md)
+- Project metadata: [`https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../docs/project-registry.yaml)
+- Runtime state: [`https://github.com/starlink-awaken/omostation/blob/main/.omo/state/system.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../.omo/state/system.yaml)（运行态文件，未入库；按需用 `bin/gac/materialize-system-state.py` 物化）
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence

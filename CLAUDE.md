@@ -9,23 +9,23 @@ owner: governance-team
 
 # CLAUDE.md — kairon AI Context
 
-    > Session loader for AI work inside `kairon`.
-    > Keep durable engineering rules in [`AGENTS.md`](AGENTS.md) and volatile facts in SSOT files.
+> Session loader for AI work inside `kairon`.
+> Keep durable engineering rules in [`AGENTS.md`](AGENTS.md) and volatile facts in SSOT files.
 
-    ## Load First
+## Load First
 
-    1. [`AGENTS.md`](AGENTS.md)
-    2. [`README.md`](README.md) when present
-    3. The source files and tests directly related to the task
-    4. Workspace context in [`https://github.com/starlink-awaken/omostation/blob/main/CLAUDE.md`](https://github.com/starlink-awaken/omostation/blob/main/../CLAUDE.md) when the task crosses project boundaries
+1. [`AGENTS.md`](AGENTS.md)
+2. [`README.md`](README.md) when present
+3. The source files and tests directly related to the task
+4. Workspace context in [`https://github.com/starlink-awaken/omostation/blob/main/CLAUDE.md`](https://github.com/starlink-awaken/omostation/blob/main/../CLAUDE.md) when the task crosses project boundaries
 
-    ## Project Role
+## Project Role
 
-    - Layer: L2
-    - Responsibility: 知识工程与研究引擎 monorepo
-    - Stack: Python / uv workspace / pytest
+- Layer: L2
+- Responsibility: 知识工程与研究引擎 monorepo
+- Stack: Python / uv workspace / pytest
 
-    ## Commands
+## Commands
 
     ```bash
     uv sync
@@ -33,24 +33,24 @@ make test-diff
 make lint
     ```
 
-    ## Safe Editing Rules
+## Safe Editing Rules
 
-    - `包清单和数量以 https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml 与 pyproject.toml 为准。`
+- `包清单和数量以 https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml 与 pyproject.toml 为准。`
 - 修改单包优先 make test-diff，跨包契约变更再扩大测试。
 - 不要把派生日志或运行快照写进长期说明文档。
 
-    - Do not commit, push, reset, or bump submodule pointers unless the user explicitly asks.
-    - Preserve unrelated dirty changes in this repository.
-    - Keep Markdown pointed at SSOT files instead of copying generated facts.
+- Do not commit, push, reset, or bump submodule pointers unless the user explicitly asks.
+- Preserve unrelated dirty changes in this repository.
+- Keep Markdown pointed at SSOT files instead of copying generated facts.
 
-    ## Closeout
+## Closeout
 
     ```bash
     git status --short
     uv run --with "pyyaml" python "https://github.com/starlink-awaken/omostation/blob/main/bin/ssot/doc-ssot-lint.py" --json
     ```
 
-    Report the checks you actually ran and any pre-existing dirty state that remains.
+Report the checks you actually ran and any pre-existing dirty state that remains.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
