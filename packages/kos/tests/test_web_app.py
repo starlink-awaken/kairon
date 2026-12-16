@@ -270,7 +270,9 @@ def test_root_returns_html(monkeypatch, tmp_path: Path):
 
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "KOS Dashboard" in response.text
+    assert "KOS · 检索" in response.text
+    assert '<main id="main">' in response.text
+    assert 'class="skip"' in response.text
 
 
 # ── /api/search (legacy) ─────────────────────────────────────
@@ -492,9 +494,9 @@ def test_root_hero_shows_onboarding_chips(monkeypatch, tmp_path: Path):
 
     assert response.status_code == 200
     assert "试试从这些开始" in response.text
-    for word in ("Principal", "知识管理", "孩子教育", "家庭旅行", "读书方法", "体检报告"):
+    for word in ("家庭健康", "知识管理", "孩子教育", "家庭旅行", "读书方法", "体检报告"):
         assert word in response.text
-    assert 'href="/?q=Principal"' in response.text
+    assert 'href="/?q=%E5%AE%B6%E5%BA%AD%E5%81%A5%E5%BA%B7"' in response.text
 
 
 # ── v2 页面测试 (onto-w2: graph 筛选 / entity 三区 / modeling / donut / 徽章) ──
@@ -522,6 +524,7 @@ def _init_full_db(db_path: Path) -> None:
         ("P:alice", "Person", "爱丽丝", "测试人物甲", "personal", 0.9),
         ("P:bob", "Person", "鲍勃", "测试人物乙", "personal", 0.8),
         ("O:acme", "Organization", "Acme 组织", "测试组织", "bos_registry", 0.7),
+        ("C:iso", "Concept", "孤岛概念", "无文档关联, linked 筛选负向锚点", "personal", 0.5),
     ]
     conn.executemany(
         "INSERT INTO kos_entities (entity_id, entity_type, label, description, zone, confidence) "
@@ -536,7 +539,8 @@ def _init_full_db(db_path: Path) -> None:
          ("doc-2", "注册台账", "bos_registry", "2026-12-02T11:00:00")])
     conn.executemany(
         "INSERT INTO kos_entity_docs (entity_id, doc_id, relevance) VALUES (?, ?, ?)",
-        [("P:alice", "doc-1", 0.9), ("P:alice", "doc-2", 0.5)])
+        [("P:alice", "doc-1", 0.9), ("P:alice", "doc-2", 0.5),
+         ("O:acme", "doc-2", 0.6)])
     conn.execute(
         "INSERT INTO kos_ontology_meta (key, value) VALUES (?, ?)",
         ("auto_increment_run_test", '{"entities": 3}'))
@@ -658,8 +662,15 @@ def test_entities_page_lists_and_filters(monkeypatch, tmp_path: Path):
     r = client.get("/entities")
     assert r.status_code == 200
     assert "实体索引" in r.text
+    # 默认 linked=1: 有文档关联实体可见, 孤岛被滤
     assert "爱丽丝" in r.text and "Acme 组织" in r.text
-    assert 'href="/entities"' in r.text
+    assert "孤岛概念" not in r.text
+    assert "仅关联" in r.text
+    # linked=0: 孤岛视图, 只有无关联实体
+    r_iso = client.get("/entities?linked=0")
+    assert r_iso.status_code == 200
+    assert "孤岛概念" in r_iso.text
+    assert "爱丽丝" not in r_iso.text
 
     r2 = client.get("/entities", params={"type": "Organization"})
     assert r2.status_code == 200

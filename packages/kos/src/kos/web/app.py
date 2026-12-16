@@ -49,7 +49,9 @@ app = FastAPI(title="KOS Dashboard", version="2.0")
 
 # Onboarding 示例芯片 (词与 URL 编码照抄 docs/onboarding-content.md, 2026-12-14 真库实测)
 _ONBOARDING_CHIPS: list[tuple[str, str]] = [
-    ("Principal", "Principal"),
+    # 原首项是人名演示芯片, 上游脱敏后变英文占位漏进 UI — 换中性家庭主题
+    # (库内有真文档, 语义/FTS 均可命中; 2026-12-16 视觉走查发现)
+    ("家庭健康", "%E5%AE%B6%E5%BA%AD%E5%81%A5%E5%BA%B7"),
     ("知识管理", "%E7%9F%A5%E8%AF%86%E7%AE%A1%E7%90%86"),
     ("孩子教育", "%E5%AD%A9%E5%AD%90%E6%95%99%E8%82%B2"),
     ("家庭旅行", "%E5%AE%B6%E5%BA%AD%E6%97%85%E8%A1%8C"),
@@ -291,6 +293,11 @@ h2{font-size:20px;font-weight:700;margin:24px 0 10px;color:var(--ink)}
 h3{font-size:16px;font-weight:700}
 input,select,button,textarea{font:14px var(--sans);padding:8px 12px;border:1px solid var(--edge);border-radius:4px;background:var(--card);color:var(--ink)}
 input:focus,select:focus{outline:none;border-color:var(--seal);box-shadow:0 0 0 2px rgba(179,84,46,.12)}
+/* 键盘可达: 全局 focus ring (Tab 走链接/按钮/fchip/分页可见) */
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--seal);outline-offset:2px;border-radius:2px}
+/* skip link: 视觉隐藏, 键盘焦点时现身 */
+.skip{position:absolute;left:-9999px;top:0;background:var(--card);color:var(--seal);padding:8px 14px;z-index:99;border:1px solid var(--seal)}
+.skip:focus{left:8px;top:8px}
 button{background:var(--seal);border-color:var(--seal);color:#fdfaf3;cursor:pointer;font-weight:600;letter-spacing:.06em}
 button:hover{background:#9a4523}
 /* ── 目录柜导航 ── */
@@ -379,7 +386,7 @@ button:hover{background:#9a4523}
 .type-section{margin-bottom:14px}
 .entity-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:12px 0}
 .entity-card{background:var(--card);border:1px solid var(--edge);border-radius:3px;padding:10px 12px}
-.entity-card:hover{border-color:var(--seal)}
+.entity-card:hover{border-color:var(--seal);transform:translateY(-1px);box-shadow:0 1px 0 var(--edge)}
 .ename{font-family:var(--serif);font-size:14px;font-weight:700;color:var(--ink)}
 .edesc{font-size:12px;color:var(--ink2);margin-top:3px}
 .emeta{font-family:var(--mono);font-size:10.5px;color:var(--ink3);margin-top:5px}
@@ -393,6 +400,14 @@ pre.body-text{font:13px/1.75 var(--sans);white-space:pre-wrap;color:var(--ink)}
   .hero-form{flex-direction:column}
   .catalog-nav{gap:14px}
   .catalog-nav .drawer{margin-left:0;flex-wrap:wrap}
+}
+/* ── 窄屏 (≤420px): 手机竖屏 ── */
+@media(max-width:420px){
+  .hero-title{font-size:24px}
+  .catalog-nav{gap:8px;padding:10px 12px}
+  .catalog-nav .drawer{gap:6px}
+  .tab{font-size:12px;padding:2px 6px}
+  body{font-size:13.5px}
 }
 /* ── 移动端 (≤768px): 单栏 + 目录柜横排 + 图谱横滚 ── */
 /* ── graph v2 (2026-12-14): 筛选排 / 谓词图例 / SVG hover ── */
@@ -502,10 +517,21 @@ def get_health_status() -> dict[str, object]:
     }
 
 
+_PAGE_TITLES = {
+    "search": "检索", "entities": "实体索引", "entity": "实体详情",
+    "docs": "文档索引", "doc": "文档详情", "graph": "关系图谱",
+    "patrol": "运行巡检", "context": "上下文", "modeling": "建模",
+    "ontology": "本体", "about": "关于",
+}
+
+
 def render(template: str, **ctx) -> str:  # type: ignore[no-untyped-def]
+    page = _PAGE_TITLES.get(template, "面板")
     html = f"""<!DOCTYPE html><html lang="zh"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>KOS Dashboard</title><style>{CSS}</style></head><body>
+<meta name="description" content="KOS 知识索引面板——检索、实体、文档与图谱的纸感工作台">
+<title>KOS · {page}</title><style>{CSS}</style></head><body>
+<a class="skip" href="#main">跳到主内容</a>
 <nav class="catalog-nav">
 <span class="logo">KOS<em> · 知识索引</em></span>
 <span class="drawer">
@@ -517,10 +543,11 @@ def render(template: str, **ctx) -> str:  # type: ignore[no-untyped-def]
 <a href="/context" class="tab {"active" if template == "context" else ""}">上下文</a>
 <a href="/modeling" class="tab {"active" if template == "modeling" else ""}">建模</a>
 <a href="/about" class="tab {"active" if template == "about" else ""}">关于</a>
-</span></nav>"""
+</span></nav>
+<main id="main">"""
     for line in _render_content(template, ctx):  # type: ignore[no-untyped-call, func-returns-value, attr-defined]
         html += line + "\n"
-    html += "</body></html>"
+    html += "</main></body></html>"
     return html
 
 
@@ -995,22 +1022,31 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     per = int(ctx.get("per", 60) or 60)
     cur_type = str(ctx.get("type", "") or "")
     q = str(ctx.get("q", "") or "")
+    linked = "0" if str(ctx.get("linked", "1")) == "0" else "1"
     pages = max(1, (total + per - 1) // per)
     yield "<h1>🗂 实体索引</h1>"
     yield (f'<p class="count-note">库内共 <b>{total}</b> 个实体'
            + (f'（类型 <b>{escape(cur_type)}</b>）' if cur_type else "")
            + (f'（含关键词 <b>{escape(q)}</b>）' if q else "")
+           + ('（<b>仅关联</b>）' if linked == "1" else '（<b>孤岛</b>）')
            + f' · 第 {page}/{pages} 页</p>')
     # 筛选条: 类型芯片 + 关键词输入 (GET 表单, 参数互不覆盖)
     yield '<div class="card" style="padding:12px 14px;margin-bottom:14px">'
     yield '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">'
-    yield f'<a class="chip{" chip-on" if not cur_type else ""}" href="/entities{("?q=" + quote(q)) if q else ""}">全部</a>'
+    yield f'<a class="chip{" chip-on" if not cur_type else ""}" href="/entities?linked={linked}{("&q=" + quote(q)) if q else ""}">全部</a>'
     for t in types:
         tname = str(t.get("type", ""))
         n = int(t.get("count", 0))
-        href = "/entities?type=" + quote(tname) + (("&q=" + quote(q)) if q else "")
+        href = f"/entities?type={quote(tname)}&linked={linked}" + (("&q=" + quote(q)) if q else "")
         cls = "chip chip-on" if tname == cur_type else "chip"
         yield f'<a class="{cls}" href="{href}">{escape(tname)} <span style="opacity:.62">{n}</span></a>'
+    yield "</div>"
+    # 关联筛选双 pill: 已关联(默认, 挡孤岛噪声) / 孤岛(净化审查)
+    yield '<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">'
+    yield (f'<a class="chip{" chip-on" if linked == "1" else ""}" '
+           f'href="/entities?linked=1{("&type=" + quote(cur_type)) if cur_type else ""}{("&q=" + quote(q)) if q else ""}">有文档关联</a>')
+    yield (f'<a class="chip{" chip-on" if linked == "0" else ""}" '
+           f'href="/entities?linked=0{("&type=" + quote(cur_type)) if cur_type else ""}{("&q=" + quote(q)) if q else ""}">孤岛（未净化）</a>')
     yield "</div>"
     yield '<form method="get" action="/entities" style="display:flex;gap:8px;align-items:center">'
     if cur_type:
@@ -1050,7 +1086,7 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     yield "</div>"
     # 分页 (保留筛选参数)
     if pages > 1:
-        base = "/entities?type=" + quote(cur_type) + (("&q=" + quote(q)) if q else "")
+        base = f"/entities?type={quote(cur_type)}&linked={linked}" + (("&q=" + quote(q)) if q else "")
         yield '<div style="display:flex;gap:10px;justify-content:center;margin:16px 0;font-size:12px">'
         if page > 1:
             yield f'<a href="{base}&page={page - 1}">← 上一页</a>'
@@ -1588,10 +1624,12 @@ async def entity_page(entity_id: str) -> Any:
 
 
 @app.get("/entities", response_class=HTMLResponse, response_model=None)
-async def entities_page(type: str = "", q: str = "", page: int = 1) -> Any:
-    """实体索引 — 2.7 万本体实体的浏览面 (类型筛选/关键词/分页).
+async def entities_page(type: str = "", q: str = "", page: int = 1, linked: str = "1") -> Any:
+    """实体索引 — 2.7 万本体实体的浏览面 (类型筛选/关键词/分页/关联筛选).
 
     此前实体只能从搜索结果里的标签点进来, 27k 实体等于黑盒; 该页给一条随时可翻的入口.
+    linked=1 (默认) 只显示有文档关联的实体 — 孤岛大头是抽取噪声 (纯 ASCII
+    slug/超长路径/编号), 默认视图质量优先; linked=0 专看孤岛 (净化审查用).
     """
     types: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
@@ -1615,6 +1653,14 @@ async def entities_page(type: str = "", q: str = "", page: int = 1) -> Any:
         if q:
             clauses.append("label LIKE ?")
             params.append(f"%{q}%")
+        if linked == "0":
+            # 孤岛视图: 专看无文档关联实体 (净化审查入口)
+            clauses.append(
+                "NOT EXISTS (SELECT 1 FROM kos_entity_docs ed WHERE ed.entity_id = kos_entities.entity_id)")
+        else:
+            # 默认: 只看有文档关联 — 孤岛大头是抽取噪声, 默认视图质量优先
+            clauses.append(
+                "EXISTS (SELECT 1 FROM kos_entity_docs ed WHERE ed.entity_id = kos_entities.entity_id)")
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         total = int(
             conn.execute("SELECT COUNT(*) FROM kos_entities" + where, params).fetchone()[0]  # noqa: S608
@@ -1634,7 +1680,7 @@ async def entities_page(type: str = "", q: str = "", page: int = 1) -> Any:
     finally:
         if conn is not None:
             conn.close()
-    return render("entities", types=types, rows=rows, total=total, page=page, per=per, type=type, q=q)
+    return render("entities", types=types, rows=rows, total=total, page=page, per=per, type=type, q=q, linked=linked)
 
 
 @app.get("/doc", response_class=HTMLResponse, response_model=None)
@@ -2073,8 +2119,9 @@ def render_raw(title: str, content_html: str) -> str:
     return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>{title}</title><style>{CSS}</style></head><body>
+<a class="skip" href="#main">跳到主内容</a>
 <nav class="catalog-nav"><span class="logo">KOS<em> · 知识索引</em></span><span class="drawer"><a href="/" class="tab">检索</a><a href="/graph" class="tab">图谱</a></span></nav>
-{content_html}</body></html>"""
+<main id="main">{content_html}</main></body></html>"""
 
 
 @app.get("/api/search")
