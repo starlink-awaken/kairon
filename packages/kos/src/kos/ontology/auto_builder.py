@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import datetime
 from typing import Any
 
 from kos.config import get_artifact_path
 from kos.db import get_connection
+from kos.tokenize import _tokens
 
 
 class AutoBuilder:
@@ -596,6 +598,94 @@ class AutoBuilder:
         """)
         self.conn.commit()
 
+    # ── 概念孤岛补链 ────────────────────────────────────────
+
+    # 补链只挂 FTS 命中数在 [3, LINK_MAX_DOC_HITS] 的实体: 下限挡噪声 (偶发
+    # 字碰撞), 上限挡超泛词 (命中半个库的 label 挂 top5 对 gra 臂供血是噪声).
+    LINK_MIN_DOC_HITS = 3
+    LINK_MAX_DOC_HITS = 2000
+    LINK_PER_ENTITY = 5
+
+    def link_concept_islands(self, dry_run: bool = True) -> dict[str, Any]:
+        """给无文档关联的 Concept 实体回填 kos_entity_docs (gra 臂供血).
+
+        背景: 历史列名死局时期 run_batch 标记了全库 meta 却没写关联, 存量
+        26k 实体成孤岛 (kos_entity_docs 仅 922 行). 本方法用 FTS 按 label
+        搜文档回填关联, 不动实体/关系/meta — 影响面只有关联表, INSERT OR
+        IGNORE 不覆盖既有关联. 默认 dry-run (审签门), --commit 落库.
+        """
+        stats: dict[str, Any] = {
+            "islands": 0, "linked_entities": 0, "links": 0,
+            "skipped_low_hits": 0, "skipped_broad": 0, "sample": [],
+        }
+        islands = self.conn.execute(
+            """SELECT entity_id, label FROM kos_entities e
+               WHERE e.entity_type = 'Concept' AND length(e.label) >= 2
+                 AND NOT EXISTS (SELECT 1 FROM kos_entity_docs ed
+                                 WHERE ed.entity_id = e.entity_id)"""
+        ).fetchall()
+        stats["islands"] = len(islands)
+
+        for ent in islands:
+            label = ent["label"]
+            # 垃圾 label 过滤: 纯 ASCII 连字符 slug (family-workflows 这类是
+            # ID 不是词, FTS 命中的是文件名碰撞) 与首字符非词字符 (。clash)。
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", label):
+                continue
+            if not re.match(r"[\w一-鿿(（\[「「《]", label):
+                continue
+            # label 切词后 AND 拼接 — 库内正文是 jieba 空格分词形态, 无空格
+            # 中文 label 直接短语匹配恒 0 命中 (2026-12-16 实测「孩子教育」
+            # 原文 0 命中, 切成 "孩子" "教育" 后 3 命中)。
+            toks = _tokens(label)
+            match = " ".join(f'"{t}"' for t in toks) if toks else f'"{label}"'
+            try:
+                rows = self.conn.execute(
+                    """SELECT d.doc_id, f.rank FROM documents_fts f
+                       JOIN documents d ON d.doc_id = f.doc_id
+                       WHERE documents_fts MATCH ?
+                       ORDER BY f.rank DESC LIMIT ?""",
+                    (match, self.LINK_PER_ENTITY),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            # 命中总数单独数一次 (超出 per-entity 上限的也要计入广度判断)
+            try:
+                total = self.conn.execute(
+                    "SELECT COUNT(*) FROM documents_fts WHERE documents_fts MATCH ?",
+                    (match,),
+                ).fetchone()[0]
+            except sqlite3.OperationalError:
+                continue
+            if total < self.LINK_MIN_DOC_HITS:
+                stats["skipped_low_hits"] += 1
+                continue
+            if total > self.LINK_MAX_DOC_HITS:
+                stats["skipped_broad"] += 1
+                continue
+            if not rows:
+                continue
+            stats["linked_entities"] += 1
+            stats["links"] += len(rows)
+            if len(stats["sample"]) < 8:
+                stats["sample"].append(
+                    {"label": label, "doc_hits": total,
+                     "top_titles": [self.conn.execute(
+                         "SELECT title FROM documents WHERE doc_id = ?", (r["doc_id"],)
+                     ).fetchone()[0][:20] for r in rows[:3]]})
+            if not dry_run:
+                # rank 越大越相关 (bm25 取负); 归一到 [0.3, 0.8] 挡极端值.
+                max_rank = rows[0]["rank"] if rows[0]["rank"] > 0 else 1.0
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO kos_entity_docs (entity_id, doc_id, relevance) "
+                    "VALUES (?, ?, ?)",
+                    [(ent["entity_id"], r["doc_id"],
+                      min(0.8, max(0.3, 0.3 + 0.5 * (r["rank"] / max_rank))))
+                     for r in rows])
+        if not dry_run:
+            self.conn.commit()
+        return stats
+
     def close(self):
         if self._conn is not None:
             self._conn.close()
@@ -610,6 +700,13 @@ if __name__ == "__main__":
         # 真跑属既有授权写面，INC-20261215g）
         builder = AutoBuilder()
         report = builder.import_ssot_relations(dry_run="--commit" not in sys.argv)
+        import json as _json
+        print(_json.dumps(report, ensure_ascii=False, indent=2))
+        builder.close()
+    elif "--link-islands" in sys.argv:
+        # 概念孤岛补链：默认 dry-run（审签门），--commit 才落库
+        builder = AutoBuilder()
+        report = builder.link_concept_islands(dry_run="--commit" not in sys.argv)
         import json as _json
         print(_json.dumps(report, ensure_ascii=False, indent=2))
         builder.close()

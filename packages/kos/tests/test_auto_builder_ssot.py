@@ -121,3 +121,89 @@ def test_ssot_import_dry_run_and_idempotent(tmp_path):  # type: ignore[no-untype
     n2 = _rows(tmp_path / "ssot.sqlite", "SELECT COUNT(*) FROM kos_relations")[0][0]
     e2 = _rows(tmp_path / "ssot.sqlite", "SELECT COUNT(*) FROM kos_entities")[0][0]
     assert n1 == n2 and e1 == e2
+
+
+def _island_db(tmp_path):
+    """tmp 库: 2 文档 (一篇含「孩子教育」多次, 一篇无关) + 1 孤岛 Concept."""
+    import sqlite3
+
+    from kos.ontology.auto_builder import AutoBuilder
+
+    db = str(tmp_path / "iso.sqlite")
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE documents (doc_id TEXT PRIMARY KEY, title TEXT, body TEXT,
+                                kind TEXT, zone TEXT, updated_at TEXT);
+        CREATE VIRTUAL TABLE documents_fts USING fts5(doc_id, title, body);
+        CREATE TABLE kos_entities (entity_id TEXT PRIMARY KEY, entity_type TEXT, label TEXT,
+                                   confidence REAL DEFAULT 1.0);
+        CREATE TABLE kos_entity_docs (entity_id TEXT, doc_id TEXT, relevance REAL DEFAULT 0.5,
+                                      PRIMARY KEY (entity_id, doc_id));
+    """)
+    conn.executemany("INSERT INTO documents VALUES (?,?,?,?,?,?)", [
+        ("d1", "夏维桢 教育总纲", "孩子 教育 的 长期 规划 与 执行 , 孩子 教育 是 家庭 重心", "note", "family", "20261216000000"),
+        ("d2", "0-2 岁 执行 手册", "孩子 教育 的 日常 安排", "note", "family", "20261216000000"),
+        ("d3", "教育 阅读 清单", "孩子 教育 与 阅读", "note", "family", "20261216000000"),
+    ])
+    # fts 触发器式手动同步: 直接插 fts
+    conn.execute("INSERT INTO documents_fts VALUES ('d1', '夏维桢 教育总纲', '孩子 教育 的 长期 规划 与 执行 , 孩子 教育 是 家庭 重心')")
+    conn.execute("INSERT INTO documents_fts VALUES ('d2', '0-2 岁 执行 手册', '孩子 教育 的 日常 安排')")
+    conn.execute("INSERT INTO documents_fts VALUES ('d3', '教育 阅读 清单', '孩子 教育 与 阅读')")
+    conn.execute("INSERT INTO kos_entities VALUES ('C:孩子教育', 'Concept', '孩子教育', 0.9)")
+    conn.commit()
+    conn.close()
+    return AutoBuilder(db_path=db), db
+
+
+def test_link_concept_islands_dry_run_then_commit(tmp_path):
+    b, _ = _island_db(tmp_path)
+    r = b.link_concept_islands(dry_run=True)
+    assert r["islands"] == 1 and r["linked_entities"] == 1 and r["links"] >= 1
+    n = b.conn.execute("SELECT COUNT(*) FROM kos_entity_docs").fetchone()[0]
+    assert n == 0, "dry-run 不得落库"
+    r2 = b.link_concept_islands(dry_run=False)
+    assert r2["links"] >= 1
+    rows = b.conn.execute(
+        "SELECT doc_id, relevance FROM kos_entity_docs WHERE entity_id='C:孩子教育'").fetchall()
+    assert len(rows) == 3 and all(0.3 <= x[1] <= 0.8 for x in rows)
+    # 幂等: 重跑不重复不覆盖
+    b.link_concept_islands(dry_run=False)
+    n2 = b.conn.execute("SELECT COUNT(*) FROM kos_entity_docs").fetchone()[0]
+    assert n2 == len(rows)
+    b.close()
+
+
+def test_link_concept_islands_filters(tmp_path):
+    """slug 型 label 与低命中 label 不挂."""
+    import sqlite3
+
+    from kos.ontology.auto_builder import AutoBuilder
+
+    db = str(tmp_path / "iso2.sqlite")
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE documents (doc_id TEXT PRIMARY KEY, title TEXT, body TEXT,
+                                kind TEXT, zone TEXT, updated_at TEXT);
+        CREATE VIRTUAL TABLE documents_fts USING fts5(doc_id, title, body);
+        CREATE TABLE kos_entities (entity_id TEXT PRIMARY KEY, entity_type TEXT, label TEXT,
+                                   confidence REAL DEFAULT 1.0);
+        CREATE TABLE kos_entity_docs (entity_id TEXT, doc_id TEXT, relevance REAL DEFAULT 0.5,
+                                      PRIMARY KEY (entity_id, doc_id));
+    """)
+    for i in range(4):
+        conn.execute("INSERT INTO documents VALUES (?,?,?,?,?,?)",
+                     (f"d{i}", f"家庭文档{i}", "家庭日常记录", "note", "family", "20261216000000"))
+        conn.execute("INSERT INTO documents_fts VALUES (?, ?, ?)",
+                     (f"d{i}", f"家庭文档{i}", "家庭日常记录"))
+    conn.executemany("INSERT INTO kos_entities VALUES (?,?,?,?)", [
+        ("C:slug", "Concept", "family-workflows", 0.9),   # ASCII slug → 过滤
+        ("C:punct", "Concept", "。clash", 0.9),           # 首字符标点 → 过滤
+        ("C:low", "Concept", "网络协议", 0.9),             # 命中 1 < 3 → 低命中跳过
+    ])
+    conn.commit()
+    conn.close()
+    b = AutoBuilder(db_path=db)
+    r = b.link_concept_islands(dry_run=False)
+    assert r["linked_entities"] == 0
+    assert r["skipped_low_hits"] == 1
+    b.close()
