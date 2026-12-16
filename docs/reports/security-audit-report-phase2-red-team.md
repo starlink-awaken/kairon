@@ -176,7 +176,7 @@ app = FastAPI(title="Agent Runtime", version="1.0.0")
 ### 🟡 MEDIUM-7: 路径遍历 — Obsidian Connector (CWE-22)
 
 **文件**: `iris/src/iris/connectors/obsidian.py:113`
-**描述**: `_walk_md_files` 方法在拼接 `folder` 参数时未进行路径规范化检查。攻击者可以通过 `folder=../../etc` 尝试遍历到 vault 目录外。
+**描述**: `_walk_md_files` 方法在拼接 `folder` 参数时未进行路径规范化检查。攻击者可以通过 `folder=https://github.com/starlink-awaken/omostation/blob/main/etc` 尝试遍历到 vault 目录外。
 
 ```python
 # obsidian.py:113

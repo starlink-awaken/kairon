@@ -9,7 +9,7 @@ owner: governance-team
 
 # kairon Architecture
 
-> Architecture overview for **kairon**. For the full workspace architecture, see [`../../../../ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/../../ARCHITECTURE.md).
+> Architecture overview for **kairon**. For the full workspace architecture, see [`https://github.com/starlink-awaken/omostation/blob/main/../ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/https://github.com/starlink-awaken/omostation/blob/main/ARCHITECTURE.md).
 
 ## Responsibilities
 

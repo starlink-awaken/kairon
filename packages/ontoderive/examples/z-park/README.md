@@ -91,9 +91,9 @@ last-reviewed: 2026-09-18
 
 ```bash
 cd examples/z-park
-python3 ../../engine/derive.py --derive     # 正向推导
-python3 ../../engine/derive.py --check      # 规约检查
-python3 ../../engine/derive.py --generate report  # 生成报告
+python3 https://github.com/starlink-awaken/omostation/blob/main/engine/derive.py --derive     # 正向推导
+python3 https://github.com/starlink-awaken/omostation/blob/main/engine/derive.py --check      # 规约检查
+python3 https://github.com/starlink-awaken/omostation/blob/main/engine/derive.py --generate report  # 生成报告
 ```
 
 ### 引擎输出示例

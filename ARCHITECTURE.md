@@ -19,7 +19,7 @@ owner: governance-team
 > 2026-07-26 累计清理: 11 broken module 修, 70 0-ref module 删, 21 跨项目 kairon_events 引用清
 > ADR-0239 (P30 拆分清理), ADR-0241 (RUF100 + untrack), ADR-0243 (L0 orphan 删), ADR-0244 (4 巨包 0-ref)
 >
-> 系统全景参见：[`../../../docs/PANORAMA.md`](https://github.com/starlink-awaken/omostation/blob/main/../docs/PANORAMA.md)
+> 系统全景参见：[`https://github.com/starlink-awaken/omostation/blob/main/docs/PANORAMA.md`](https://github.com/starlink-awaken/omostation/blob/main/../docs/PANORAMA.md)
 
 ---
 
@@ -83,7 +83,7 @@ cd projects/knowledge/kairon && make test-diff  # or make test
 
 ## 5. 架构概览
 
-参见工作区架构概览图：[`../../../docs/ARCHITECTURE-DIAGRAM.md`](https://github.com/starlink-awaken/omostation/blob/main/../docs/ARCHITECTURE-DIAGRAM.md)
+参见工作区架构概览图：[`https://github.com/starlink-awaken/omostation/blob/main/docs/ARCHITECTURE-DIAGRAM.md`](https://github.com/starlink-awaken/omostation/blob/main/../docs/ARCHITECTURE-DIAGRAM.md)
 
 ## 6. 演进
 
