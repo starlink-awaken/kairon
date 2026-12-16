@@ -1505,6 +1505,16 @@ async def patrol_page() -> Any:
                 "mirror": str(_rows[-1].get("mirror") or ""),
                 "spark_ms": _spark_path(_ms_seq, 260, 30),
                 "spark_band": _spark_band(_ok_seq, 260, 8),
+                # 告警史 (state 文件 alerted dict, epoch 转可读) + 24h FAIL 轮明细
+                "alerts": sorted(
+                    ({"probe": k.split("|")[0], "detail": k.split("|", 1)[1] if "|" in k else "",
+                      "at": __import__("datetime").datetime.fromtimestamp(v).strftime("%m-%d %H:%M")}
+                     for k, v in (_json.loads((_hbd / "kos-probe-state.json").read_text())
+                                  .get("alerted", {})).items()),
+                    key=lambda a: a["at"], reverse=True)[:8],
+                "fails": [{"ts": str(r.get("ts") or "")[5:16],
+                           "detail": str(r.get("fail_detail") or "")[:80]}
+                          for r in _rows if not r.get("main_ok")][-8:],
             }
     except Exception:
         hb = {}
@@ -2043,6 +2053,26 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield (f'<p class="count-note" style="margin:6px 0 0">索引器滞后 '
                f'<b style="color:{color}">{lag_min} 分钟</b>'
                f'（阈值 15 分钟 · 日志 mtime 口径）</p>')
+    # 告警史 + 24h FAIL 轮明细 (探针 3-FAIL 连击门记录)
+    _alerts = hb.get("alerts") or []
+    _fails = hb.get("fails") or []
+    if _alerts or _fails:
+        yield '<div style="margin-top:10px;border-top:1px dashed var(--edge);padding-top:8px">'
+        yield '<p class="count-note" style="margin:2px 0 4px">🚨 告警史（3-FAIL 连击触发）</p>'
+        for a in _alerts[:6]:
+            yield (f'<p style="font-size:11.5px;margin:2px 0">'
+                   f'<span style="font-family:var(--mono);color:var(--ink3)">{escape(a["at"])}</span> '
+                   f'<b style="color:var(--seal)">{escape(a["probe"])}</b> '
+                   f'<span style="color:var(--ink2)">{escape(a["detail"])}</span></p>')
+        if _fails:
+            yield '<p class="count-note" style="margin:6px 0 4px">24h FAIL 轮</p>'
+            for f_ in _fails:
+                yield (f'<p style="font-size:11.5px;margin:2px 0">'
+                       f'<span style="font-family:var(--mono);color:var(--ink3)">{escape(f_["ts"])}</span> '
+                       f'<span style="color:var(--ink2)">{escape(f_["detail"])}</span></p>')
+        yield "</div>"
+    else:
+        yield '<p class="count-note" style="margin:6px 0 0">🚨 24h 无告警无 FAIL</p>'
     yield "</div></div>"
     yield '<aside class="side">'
     # 7 日检索趋势 sparkline（零 JS，纸感 indigo 竖条）
