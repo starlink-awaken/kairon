@@ -97,8 +97,8 @@ Most important examples:
 
 The current drift is structural, not cosmetic:
 
-- workspace [AGENTS.md](../../../AGENTS.md) previously described `kairon` as a 19-package repo and needed the same truth reset
-- repo [AGENTS.md](../../AGENTS.md) still says `kairon` has 25 packages
+- workspace [AGENTS.md](https://github.com/starlink-awaken/omostation/blob/main/../AGENTS.md) previously described `kairon` as a 19-package repo and needed the same truth reset
+- repo [AGENTS.md](https://github.com/starlink-awaken/omostation/blob/main/AGENTS.md) still says `kairon` has 25 packages
 - earlier audit docs still analyze `sharedbrain-bridge`, `ssot`, `llm-gateway`, and `engine-core` as live repo members
 
 When those docs are used as planning input, the planning process starts from a false topology.

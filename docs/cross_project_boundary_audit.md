@@ -78,8 +78,8 @@ SharedBrain is now a conceptual or data boundary, not a live sibling package bou
 
 ### Live evidence
 
-- workspace [AGENTS.md](../../../AGENTS.md) previously carried the same stale package-count drift and needed a truth reset
-- repo [AGENTS.md](../../AGENTS.md) still said 25 before this audit refresh
+- workspace [AGENTS.md](https://github.com/starlink-awaken/omostation/blob/main/../AGENTS.md) previously carried the same stale package-count drift and needed a truth reset
+- repo [AGENTS.md](https://github.com/starlink-awaken/omostation/blob/main/AGENTS.md) still said 25 before this audit refresh
 - earlier audit docs still reason from deleted package names
 
 ### Finding
