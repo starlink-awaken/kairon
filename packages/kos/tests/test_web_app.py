@@ -785,3 +785,22 @@ def test_graph_ssot_view(monkeypatch, tmp_path: Path):
     # 谓词全景: SSOT 确认级 vs 共现派生 (全局口径, 两种视图都在)
     assert "SSOT 确认级" in r.text and "共现派生" in r2.text
     assert "works_at" in r.text and "related_to" in r2.text
+
+
+def test_docs_index_page(monkeypatch, tmp_path: Path):
+    """/doc 文档索引: 卡片/搜索/空态 (对齐 /entities 模式)."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    client = TestClient(web_app.app)
+
+    r = client.get("/doc")
+    assert r.status_code == 200
+    assert "文档索引" in r.text and "按标题搜索文档" in r.text
+    assert "家书一封" in r.text and "注册台账" in r.text
+    assert 'href="/doc/doc-1"' in r.text
+
+    r_q = client.get("/doc", params={"q": "家书"})
+    assert "家书一封" in r_q.text and "注册台账" not in r_q.text
+
+    r_none = client.get("/doc", params={"q": "不存在的词"})
+    assert "没有匹配的文档" in r_none.text

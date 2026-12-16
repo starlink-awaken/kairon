@@ -511,6 +511,7 @@ def render(template: str, **ctx) -> str:  # type: ignore[no-untyped-def]
 <span class="drawer">
 <a href="/" class="tab {"active" if template == "search" else ""}">检索</a>
 <a href="/entities" class="tab {"active" if template in ("entities", "entity") else ""}">实体</a>
+<a href="/doc" class="tab {"active" if template == "docs" else ""}">文档</a>
 <a href="/graph" class="tab {"active" if template == "graph" else ""}">图谱</a>
 <a href="/patrol" class="tab {"active" if template == "patrol" else ""}">巡检</a>
 <a href="/context" class="tab {"active" if template == "context" else ""}">上下文</a>
@@ -542,6 +543,8 @@ def _render_content(template, ctx) -> Iterator[str]:  # type: ignore[no-untyped-
         yield from _render_modeling(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
     elif template == "entities":
         yield from _render_entities(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
+    elif template == "docs":
+        yield from _render_docs(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
 
 
 _ZONE_BG = {
@@ -1057,6 +1060,81 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield "</div>"
 
 
+_KIND_BG = {"KnowledgeCard": "var(--indigo)", "RawDocument": "var(--teal)", "note": "var(--amber)"}
+
+
+def _render_docs(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
+    """文档索引页 — kind 筛选 / 标题关键词 / 分页, 零 JS (对齐 /entities 模式)."""
+    kinds = ctx.get("kinds", [])
+    rows = ctx.get("rows", [])
+    total = int(ctx.get("total", 0) or 0)
+    page = int(ctx.get("page", 1) or 1)
+    per = int(ctx.get("per", 60) or 60)
+    cur_kind = str(ctx.get("kind", "") or "")
+    q = str(ctx.get("q", "") or "")
+    pages = max(1, (total + per - 1) // per)
+    yield "<h1>📚 文档索引</h1>"
+    yield f'<p class="count-note">库内共 <b>{total}</b> 篇文档 · 按更新时间倒序</p>'
+    if kinds:
+        yield '<div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0">'
+        on = "on" if not cur_kind else ""
+        kq = ("&q=" + quote(q)) if q else ""
+        yield f'<a class="fchip {on}" href="/doc?{kq[1:] if kq else ""}">全部</a>'
+        for k in kinds:
+            on = "on" if k["kind"] == cur_kind else ""
+            yield (f'<a class="fchip {on}" href="/doc?kind={quote(k["kind"])}{kq}">'
+                   f'{escape(k["kind"])}<span class="n">{k["count"]}</span></a>')
+        yield "</div>"
+    yield '<form method="get" action="/doc" style="display:flex;gap:8px;align-items:center">'
+    if cur_kind:
+        yield f'<input type="hidden" name="kind" value="{escape(cur_kind)}">'
+    yield (f'<input name="q" value="{escape(q)}" placeholder="按标题搜索文档…" '
+           'style="flex:1;min-width:160px;padding:7px 10px;border:1px solid var(--rule,#d8d2c6);'
+           'border-radius:3px;background:var(--card);font-size:13px">')
+    yield '<button type="submit" class="search-btn"><span>筛 选</span></button>'
+    yield "</form>"
+    if not rows:
+        yield ('<div class="state-card"><span class="state-stamp" aria-hidden="true">空</span>'
+               '<h3 class="state-title">没有匹配的文档</h3>'
+               '<p class="state-body">换个关键词，或点「全部」回到完整列表；'
+               '新文档由索引器入库后自动出现。</p></div>')
+        return
+    yield '<div class="entity-grid">'
+    for r in rows:
+        did = str(r.get("doc_id", ""))
+        title = str(r.get("title", "") or did[:12])
+        kind = str(r.get("kind", "") or "—")
+        zone = str(r.get("zone", "") or "—")
+        ts = str(r.get("updated_at", "") or "")
+        # 紧凑 14 位 (20261215114031) → 可读; 其他形态截断保底
+        shown = (f"{ts[:4]}-{ts[4:6]}-{ts[6:8]} {ts[8:10]}:{ts[10:12]}" if len(ts) == 14
+                 and ts.isdigit() else ts[:16])
+        bg = _KIND_BG.get(kind, "var(--ink2)")
+        zbg = _zone_bg(zone)
+        yield (
+            f'<a class="entity-card" href="/doc/{quote(did, safe="")}" '
+            'style="display:block;text-decoration:none;color:inherit;padding:10px 12px;'
+            f'border:1px solid var(--rule,#e2dccf);border-left:3px solid {bg};'
+            'border-radius:3px;background:var(--card);margin-bottom:8px">'
+            f'<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">'
+            f'<b style="font-size:13px">{escape(title[:44])}</b>'
+            f'<span style="font-size:10.5px;color:{bg};white-space:nowrap">{escape(kind)}</span></div>'
+            f'<div style="font-size:10.5px;color:var(--ink-soft,#9a9184);margin-top:4px">'
+            f'<span style="color:{zbg}">{escape(zone)}</span> · {escape(shown)}</div></a>'
+        )
+    yield "</div>"
+    # 分页 (保留筛选参数)
+    if pages > 1:
+        base = "/doc?kind=" + quote(cur_kind) + (("&q=" + quote(q)) if q else "")
+        yield '<div style="display:flex;gap:10px;justify-content:center;margin:16px 0;font-size:12px">'
+        if page > 1:
+            yield f'<a href="{base}&page={page - 1}">← 上一页</a>'
+        yield f'<span class="count-note">第 {page} / {pages} 页 · 每页 {per}</span>'
+        if page < pages:
+            yield f'<a href="{base}&page={page + 1}">下一页 →</a>'
+        yield "</div>"
+
+
 def _get_entity_label(entity_id: str) -> str:
     if entity_id in _entity_label_cache:
         return _entity_label_cache[entity_id]  # type: ignore[no-any-return]
@@ -1557,6 +1635,49 @@ async def entities_page(type: str = "", q: str = "", page: int = 1) -> Any:
         if conn is not None:
             conn.close()
     return render("entities", types=types, rows=rows, total=total, page=page, per=per, type=type, q=q)
+
+
+@app.get("/doc", response_class=HTMLResponse, response_model=None)
+async def docs_page(kind: str = "", q: str = "", page: int = 1) -> Any:
+    """文档索引 — 3 万文档的浏览面 (kind 筛选/标题关键词/分页).
+
+    /doc/{doc_id} 详情页早已存在但无浏览入口; 该页给一条随时可翻的文档库入口
+    (对齐 /entities 列表页模式, ORDER BY updated_at DESC 新鲜度优先).
+    """
+    kinds: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    total = 0
+    page = max(1, int(page or 1))
+    per = 60
+    conn = None
+    try:
+        conn = _db_conn()
+        kinds = [
+            {"kind": str(k) or "—", "count": int(n)}
+            for k, n in conn.execute(
+                "SELECT kind, COUNT(*) FROM documents GROUP BY kind ORDER BY 2 DESC, 1").fetchall()
+        ]
+        clauses: list[str] = []
+        params: list[Any] = []
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if q:
+            clauses.append("title LIKE ?")
+            params.append(f"%{q}%")
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        total = int(conn.execute(
+            "SELECT COUNT(*) FROM documents" + where, params).fetchone()[0])  # noqa: S608
+        rows = [dict(r) for r in conn.execute(
+            "SELECT doc_id, title, kind, zone, updated_at FROM documents" + where  # noqa: S608
+            + " ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+            params + [per, (page - 1) * per]).fetchall()]
+    except Exception:
+        kinds, rows, total = [], [], 0
+    finally:
+        if conn is not None:
+            conn.close()
+    return render("docs", kinds=kinds, rows=rows, total=total, page=page, per=per, kind=kind, q=q)
 
 
 @app.get("/modeling", response_class=HTMLResponse, response_model=None)
