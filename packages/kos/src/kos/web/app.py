@@ -676,7 +676,12 @@ def _render_search(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         if popular:
             yield '<div style="max-width:420px;margin:26px auto 0;text-align:center">'
             yield '<p class="count-note">最近检索</p>'
-            yield " · ".join(f'<a href="/?q={quote(str(it.get("query", "")))}">{escape(str(it.get("query", ""))[:18])}</a>' for it in popular[:8])
+            yield ('<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">'
+                   + "".join(
+                       f'<a class="chip" style="overflow-wrap:anywhere" '
+                       f'href="/?q={quote(str(it.get("query", "")))}">{escape(str(it.get("query", ""))[:18])}</a>'
+                       for it in popular[:8])
+                   + '</div>')
             yield "</div>"
         yield '<p class="count-note" style="margin-top:18px">试试从这些开始</p>'
         yield '<div class="zone-chips" style="margin-top:8px">'
@@ -951,14 +956,23 @@ def _render_entity(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     if not docs:
         yield '<p class="count-note">该实体尚未桥接到任何文档。</p>'
     else:
+        seen: dict[str, dict] = {}  # 展示层去重: 同 title+date 只显一行, ×N 标记 (库内同名冗余判例)
         for d in docs:
+            k = f'{d.get("title", "")}|{str(d.get("updated_at", ""))[:10]}'
+            if k in seen:
+                seen[k]["n"] += 1
+            else:
+                seen[k] = {"d": d, "n": 1}
+        for v in seen.values():
+            d = v["d"]
             z = str(d.get("zone", "default") or "default")
             dt = str(d.get("updated_at", "") or "")[:10]
+            dup = ' <span class="count-note">×N</span>'.replace("N", str(v["n"])) if v["n"] > 1 else ""
             yield (f'<div class="doc-line"><span class="zdot" style="background:{_zone_bg(z)}" title="{escape(z)}"></span>'
                    f'<a href="/doc/{quote(str(d.get("doc_id", "")), safe="")}">{escape(str(d.get("title", ""))[:80])}</a>'
-                   f'<span class="doc-date">{dt}</span></div>')
+                   f'<span class="doc-date">{dt}{dup}</span></div>')
     yield "</div></div></div>"
-    yield '<p style="margin-top:18px"><a href="/graph">← 图谱</a> · <a href="/modeling">← 建模</a> · <a href="/">检索</a></p>'
+    yield '<p style="margin-top:18px"><a href="/graph">← 图谱</a> · <a href="/modeling">建模</a> · <a href="/">检索</a></p>'
 
 
 # Cache for entity labels (in-memory, resets on server restart)
@@ -1047,15 +1061,18 @@ def _render_modeling(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield ('<p class="count-note" style="margin:8px 0 0">处置：登记进 PREDICATE_META / ENTITY_TYPE_META 后 '
                '跑 <code class="cmd">auto_builder.py --metamodel</code>；脏数据留实体治理轨</p>')
         yield "</div>"
-    # ── 本体元信息 ──
+    # ── 本体元信息 (运维细节, 折叠收起 — 产品页不裸奔 runbook 判例) ──
     if meta_rows:
+        latest_key = str(meta_rows[-1][0]) if meta_rows else ""
         yield '<div class="card" style="padding:14px 16px">'
-        yield f'<h2 style="margin:0 0 8px">本 体 元 信 息 · {len(meta_rows)}</h2>'
+        yield (f'<details><summary style="cursor:pointer;font-weight:600">'
+               f'本 体 元 信 息 · {len(meta_rows)} 条 (运维细节, 点击展开)</summary>'
+               f'<p class="count-note" style="margin:6px 0">最新批次: {escape(latest_key)}</p>')
         yield '<table class="kv-table"><tbody>'
         for k, v in meta_rows:
             v_show = v if len(v) <= 300 else v[:300] + "…"
             yield f'<tr><th>{escape(k)}</th><td><code style="font-size:11px;word-break:break-all">{escape(v_show)}</code></td></tr>'
-        yield "</tbody></table></div>"
+        yield "</tbody></table></details></div>"
 
 
 _ENTITY_TYPE_BG = {
@@ -2166,6 +2183,9 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     total_matched = int(ctx.get("total_matched", 0) or 0)
     pred_legend = ctx.get("pred_legend", [])
     yield "<h1>🕸 知识图谱</h1>"
+    yield ('<p class="count-note" style="margin:4px 0 12px">分节: '
+           '<a href="#g-topo">拓扑图</a> · <a href="#g-preds">谓词全景</a> · '
+           '<a href="#g-types">类型层级</a> · <a href="#g-ents">实体卡</a></p>')
     yield '<form method="get"><div class="row">'
     if typ:
         yield f'<input type="hidden" name="type" value="{escape(typ)}">'
@@ -2218,7 +2238,7 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
             yield '<p class="state-body">把要检索的目录配进 zone（<code class="cmd">kos init</code> 交互式向导），索引器 300 秒内会追上第一批文件。</p></div>'
         return
     if ctx.get("svg"):
-        yield '<div class="graph-scroll">' + ctx["svg"] + "</div>"
+        yield '<div class="graph-scroll" id="g-topo">' + ctx["svg"] + "</div>"
         yield '<p class="count-note">同心环 = 实体类型 · 点大小 = 关联度 · 线色 = 谓词 · 悬停放大节点 / 亮线 · 点击节点进实体页</p>'
     if pred_legend:
         yield '<div class="pred-legend">'
@@ -2227,6 +2247,7 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield "</div>"
     # 谓词全景 (全局口径): SSOT 确认级 vs 共现派生 (INC-20261215g)
     pg_ssot = ctx.get("pred_global_ssot", [])
+    yield '<div id="g-preds"></div>' if (pg_ssot or ctx.get("pred_global_auto")) else ""
     pg_auto = ctx.get("pred_global_auto", [])
     if pg_ssot or pg_auto:
         # 谓词分布水平条形 (业内分布可视化标准形): 长度∝log 计数 — SSOT 与
@@ -2263,7 +2284,7 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         roots.sort(key=lambda m: (-m["count"], m["type"]))
         _maxlog_t = max((_m.log10(m["count"]) + 1 for m in tm if m["count"] > 0), default=1)
         yield '<div class="pred-legend" style="margin-top:2px;flex-direction:column;align-items:stretch;gap:3px">'
-        yield '<span style="font-size:10.5px;color:var(--ink-soft,#8a8175)">🗂️ 类型层级（元模型注册表）· 条长∝log₁₀(计数)</span>'
+        yield '<div id="g-types"></div><span style="font-size:10.5px;color:var(--ink-soft,#8a8175)">🗂️ 类型层级（元模型注册表）· 条长∝log₁₀(计数)</span>' 
         for r in roots[:8]:
             def _trow(m: dict[str, Any], indent: bool = False) -> str:  # noqa: C901
                 w = ((_m.log10(m["count"]) + 1) / _maxlog_t * 100) if m["count"] > 0 else 2
@@ -2292,7 +2313,7 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         icon = icons.get(t, "•")
         rel_n = sum(1 for e in items if e.get("rel_total", 0) > 0)
         yield f'<details open><summary>{icon} {t} <span class="count-note">{len(items)} 实体 · {rel_n} 带关系</span></summary>'
-        yield '<div class="entity-grid">'
+        yield '<div class="entity-grid" id="g-ents">'
         for e in items:
             desc = escape((e.get("description") or "").replace("\n", " "))[:60]
             href = quote(str(e["entity_id"]), safe="")
