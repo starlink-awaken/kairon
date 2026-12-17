@@ -1028,6 +1028,25 @@ def _render_modeling(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     else:
         yield '<p class="count-note" style="margin:4px 0 0">✓ 全部约束谓词的端点类型符合元模型</p>'
     yield "</div>"
+    # ── 注册表漂移 (drift): 库内谓词/类型未登记 → 补注册信号 ──
+    dp = ctx.get("drift_preds", [])
+    dt = ctx.get("drift_types", [])
+    if dp or dt:
+        yield '<div class="card" style="padding:14px 16px;margin-bottom:16px;border-left:3px solid var(--amber)">'
+        yield f'<h2 style="margin:0 0 8px">注 册 表 漂 移 · 谓词 {len(dp)} / 类型 {len(dt)}</h2>'
+        if dp:
+            yield '<p class="count-note" style="margin:0 0 4px">未注册谓词（写面绕过元模型）：</p>'
+            for pr, n in dp:
+                yield (f'<span style="display:inline-block;margin:2px 6px 2px 0;font-size:11.5px">'
+                       f'<code>{escape(pr)}</code> <span style="color:var(--amber)">{n}</span></span>')
+        if dt:
+            yield '<p class="count-note" style="margin:6px 0 4px">未注册实体类型：</p>'
+            for tp, n in dt:
+                yield (f'<span style="display:inline-block;margin:2px 6px 2px 0;font-size:11.5px">'
+                       f'<code>{escape(tp)}</code> <span style="color:var(--amber)">{n}</span></span>')
+        yield ('<p class="count-note" style="margin:8px 0 0">处置：登记进 PREDICATE_META / ENTITY_TYPE_META 后 '
+               '跑 <code class="cmd">auto_builder.py --metamodel</code>；脏数据留实体治理轨</p>')
+        yield "</div>"
     # ── 本体元信息 ──
     if meta_rows:
         yield '<div class="card" style="padding:14px 16px">'
@@ -1987,14 +2006,29 @@ async def modeling_page() -> Any:
                 JOIN kos_entities te ON te.entity_id = r.target_id
                  AND te.entity_type != pm.range_type
                 GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 12""").fetchall()]
+            # 注册表漂移: 库内谓词/类型未登记进 kos_*_meta (drift 检查页面化)
+            reg_p = {str(r[0]) for r in conn.execute(
+                "SELECT predicate FROM kos_predicate_meta").fetchall()}
+            drift_preds = [(str(r[0]), int(r[1])) for r in conn.execute(
+                "SELECT relation_type, COUNT(*) FROM kos_relations "
+                "GROUP BY relation_type ORDER BY 2 DESC").fetchall()
+                if str(r[0]) not in reg_p][:5]
+            reg_t = {str(r[0]) for r in conn.execute(
+                "SELECT type FROM kos_entity_type_meta").fetchall()}
+            drift_types = [(str(r[0]), int(r[1])) for r in conn.execute(
+                "SELECT entity_type, COUNT(*) FROM kos_entities "
+                "GROUP BY entity_type ORDER BY 2 DESC").fetchall()
+                if str(r[0]) not in reg_t][:5]
         except Exception:
             violations = []
+            drift_preds, drift_types = [], []
     except Exception:
         type_rows, pred_rows, meta_rows = [], [], []
     finally:
         if conn is not None:
             conn.close()
-    return render("modeling", type_rows=type_rows, pred_rows=pred_rows, meta_rows=meta_rows, violations=violations)
+    return render("modeling", type_rows=type_rows, pred_rows=pred_rows, meta_rows=meta_rows,
+                  violations=violations, drift_preds=drift_preds, drift_types=drift_types)
 
 
 @app.get("/doc/{doc_id}", response_class=HTMLResponse, response_model=None)
