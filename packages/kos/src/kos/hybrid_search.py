@@ -305,6 +305,19 @@ class HybridSearchEngine:
             #    一条, 否则 top10 被同名五连占满, 多样性归零 (2026-12-16 实测)。
             result = semantic_search(query, limit=limit * 3)
             results = result.get("results", [])
+            # 向量行的 title 历史快照部分为空 (2026-12-17 实测 top1 title 空
+            # 而库内有值) — 回查 sqlite 补齐; 空 title 同时会让 title 级折叠
+            # 失效 (空串互不相等), 补齐后折叠也恢复正常。
+            _missing = [r["doc_id"] for r in results if not (r.get("title") or "").strip()]
+            if _missing:
+                for did, ttl, kind, zone in self.conn.execute(
+                    f"SELECT doc_id, title, kind, zone FROM documents WHERE doc_id IN "
+                    f"({','.join('?' * len(_missing))})", _missing):
+                    for r in results:
+                        if r["doc_id"] == did:
+                            r["title"] = ttl or r.get("title") or ""
+                            r.setdefault("kind", kind)
+                            r.setdefault("zone", zone)
             deduped: dict[str, dict] = {}
             seen_titles: set[str] = set()
             for r in results:
