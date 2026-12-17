@@ -69,7 +69,12 @@ def tokenize_cn(text: str) -> str:
         return text
     if not _CJK.search(text):
         return text
-    return " ".join(t for t in jb.cut(text) if t.strip())
+    # 按行分词保留换行 — jieba 的 token 流里换行符会被 strip 过滤, 一把梭
+    # 会把整篇变单行 (markdown 行结构全毁, doc 详情页一坨). 历史 29682 篇
+    # 都是行结构在的形态 (2026-12-17 判例: 手册重灌后 splitlines()==1).
+    return "\n".join(
+        " ".join(t for t in jb.cut(line) if t.strip())
+        for line in text.split("\n"))
 
 
 def fts_text(text: str) -> str:

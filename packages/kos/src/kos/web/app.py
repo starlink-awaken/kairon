@@ -1853,6 +1853,19 @@ async def doc_page(doc_id: str) -> Any:
         return HTMLResponse("<h1>Document not found</h1>", status_code=404)
     yield_title = doc.get("title", "")
     body = (doc.get("body") or "")[:8000]
+    # 分节目录 (零 JS 锚点): 提取 ##/### 标题行, >=3 节才配目录; 标题行渲染
+    # 为分节头 (id=sec-N 供锚点跳转), 其余行维持 pre-wrap 形态。
+    _sec_re = re.compile(r"^(#{2,3})\s+(.{1,60})", re.M)
+    sections = [(m.group(1), m.group(2).strip()) for m in _sec_re.finditer(body)]
+    toc_html = ""
+    if len(sections) >= 3:
+        toc_items = "".join(
+            f'<div style="margin:3px 0;font-size:12px"><a href="#sec-{i}">{escape(t[:40])}</a></div>'
+            for i, (_, t) in enumerate(sections))
+        toc_html = ('<div class="card" style="padding:10px 14px;margin-bottom:12px;'
+                    'border-left:3px solid var(--indigo)">'
+                    '<p class="count-note" style="margin:0 0 4px">📑 分节目录</p>'
+                    + toc_items + "</div>")
     out = ['<div class="card" style="margin-bottom:16px">',
            f'<h1 style="margin:0 0 8px">{yield_title}</h1>',
            f'<div class="zone">{doc.get("zone","")} · {doc.get("kind","")} · {doc.get("trust_level","")} · {doc.get("updated_at","")}</div>',
@@ -1883,7 +1896,26 @@ async def doc_page(doc_id: str) -> Any:
                 f' <span style="color:var(--seal)">—{escape(rel)}→</span> '
                 f'<span style="color:{tbg};font-family:var(--mono);font-size:10.5px">{escape(typ.get(tg, ""))}</span> '
                 f'<a href="/entity/{quote(tg, safe="")}" class="rel-link">{escape(lbl.get(tg, tg))}</a></div>')
-    out.append('<div class="card"><pre style="white-space:pre-wrap;font-size:13px;line-height:1.7;color:var(--ink)">' + body.replace("&", "&amp;").replace("<", "&lt;") + "</pre></div>")
+    out.append(toc_html)
+    _sec_map = {t: i for i, (_, t) in enumerate(sections)}
+    _body_parts: list[str] = []
+    _sec_seen: set[int] = set()
+    for ln in body.splitlines():
+        m = re.match(r"^(#{2,3})\s+(.{1,60})", ln)
+        if m:
+            _t = m.group(2).strip()
+            _idx = _sec_map.get(_t, -1)
+            if _idx >= 0 and _idx not in _sec_seen:
+                _sec_seen.add(_idx)
+                _esc = _t.replace("&", "&amp;").replace("<", "&lt;")
+                _body_parts.append(
+                    f'<div id="sec-{_idx}" style="font-family:var(--serif);font-weight:700;'
+                    f'font-size:14.5px;margin:18px 0 6px;color:var(--ink)">{_esc}</div>')
+                continue
+        _body_parts.append(
+            '<div style="min-height:1em">' + ln.replace("&", "&amp;").replace("<", "&lt;") + "</div>")
+    out.append('<div class="card" style="font-size:13px;line-height:1.7;color:var(--ink)">'
+               + "".join(_body_parts) + "</div>")
     return HTMLResponse(render_raw("📄 " + yield_title, "".join(out)))
 
 

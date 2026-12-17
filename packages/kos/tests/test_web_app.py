@@ -723,6 +723,29 @@ def test_doc_page_shows_entity_relations(monkeypatch, tmp_path: Path):
     assert "/entity/O%3Aacme" in r.text
 
 
+def test_doc_page_toc_and_section_headers(monkeypatch, tmp_path: Path):
+    """doc 详情页分节目录: body 带 >=3 个 ##/### 标题 → 目录卡 + sec-N 锚点."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    conn = sqlite3.connect(str(tmp_path / "kos-index.sqlite"))
+    conn.execute(
+        "INSERT INTO documents (doc_id, title, zone, updated_at, body) VALUES "
+        "('doc-toc', '长文卡', 'personal', '2026-12-17T10:00:00', "
+        "'## 甲节\n内容一\n## 乙节\n内容二\n## 丙节\n内容三')")
+    conn.execute(
+        "INSERT INTO kos_entity_docs (entity_id, doc_id, relevance) VALUES ('P:alice', 'doc-toc', 0.8)")
+    conn.commit()
+    conn.close()
+    client = TestClient(web_app.app)
+    r = client.get("/doc/doc-toc")
+    assert r.status_code == 200
+    assert "分节目录" in r.text
+    assert 'href="#sec-' in r.text and 'id="sec-' in r.text
+    # 短文 (无标题结构) 不渲染目录
+    r2 = client.get("/doc/doc-1")
+    assert r2.status_code == 200 and "分节目录" not in r2.text
+
+
 def test_doc_page_no_sections_when_isolated(monkeypatch, tmp_path: Path):
     """负向: 单实体关联不渲染关系区; 零关联不渲染实体区 (不留空壳标题)."""
     web_app = _load_web_app(monkeypatch, tmp_path)
