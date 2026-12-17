@@ -58,6 +58,12 @@ _ONBOARDING_CHIPS: list[tuple[str, str]] = [
     ("读书方法", "%E8%AF%BB%E4%B9%A6%E6%96%B9%E6%B3%95"),
     ("体检报告", "%E4%BD%93%E6%A3%80%E6%8A%A5%E5%91%8A"),
 ]
+# 首运向导第 3 步建议查询 (词取 seeds/ 示例库真实词汇, wizard-w4)
+_ONBOARDING_QUERIES: list[tuple[str, str]] = [
+    ("卡片盒笔记法", quote("卡片盒笔记法")),
+    ("周会纪要", quote("周会纪要")),
+    ("家庭菜园", quote("家庭菜园")),
+]
 # 「最近检索」芯片脏数据模式 (展示层过滤, 不动库)
 _JUNK_PATTERNS = ("install-probe-", "debugtest-", "zzz-uniquetest-", " or ", "'or", "union select", "drop table", "--", ";")
 
@@ -468,6 +474,14 @@ line.grel-hit:hover+line.grel{stroke-opacity:.95;stroke-width:2}
 .paper-table td{padding:6px 10px;border-bottom:1px solid var(--edge);vertical-align:top}
 .paper-table td.num,.paper-table th.num{text-align:right;font-family:var(--mono);font-size:12px}
 .paper-table tr:hover td{background:var(--well)}
+/* onboarding 首运向导 (wizard-w4): 步骤卡 + 空库横幅; 状态色只表完成/警示 */
+.onb-banner{background:var(--card);border:1px solid var(--amber);border-left:4px solid var(--amber);border-radius:4px;padding:12px 16px;margin:0 0 18px;font-size:13.5px;color:var(--ink)}
+.step{display:flex;gap:14px;background:var(--card);border:1px solid var(--edge);border-radius:4px;padding:16px 18px;margin-bottom:12px;align-items:flex-start}
+.step-no{flex:none;width:28px;height:28px;display:flex;align-items:center;justify-content:center;font-family:var(--serif);font-weight:700;font-size:14px;color:var(--ink2);border:2px solid var(--ink3);border-radius:3px;transform:rotate(-6deg)}
+.step.done{border-color:var(--moss)}
+.step.done .step-no{border-color:var(--moss);color:var(--moss);transform:none}
+.step h3{margin:0 0 4px;font-size:15px;font-weight:700}
+.step p{margin:0 0 8px;color:var(--ink2);font-size:13px}
 @media(max-width:768px){
   body{padding:14px 12px}
   .catalog-nav{padding:12px 2px 10px;gap:12px}
@@ -521,7 +535,7 @@ _PAGE_TITLES = {
     "search": "检索", "entities": "实体索引", "entity": "实体详情",
     "docs": "文档索引", "doc": "文档详情", "graph": "关系图谱",
     "patrol": "运行巡检", "context": "上下文", "modeling": "建模",
-    "ontology": "本体", "about": "关于",
+    "ontology": "本体", "onboarding": "首运向导", "about": "关于",
 }
 
 
@@ -542,6 +556,7 @@ def render(template: str, **ctx) -> str:  # type: ignore[no-untyped-def]
 <a href="/patrol" class="tab {"active" if template == "patrol" else ""}">巡检</a>
 <a href="/context" class="tab {"active" if template == "context" else ""}">上下文</a>
 <a href="/modeling" class="tab {"active" if template == "modeling" else ""}">建模</a>
+<a href="/onboarding" class="tab {"active" if template == "onboarding" else ""}">入门</a>
 <a href="/about" class="tab {"active" if template == "about" else ""}">关于</a>
 </span></nav>
 <main id="main">"""
@@ -572,6 +587,8 @@ def _render_content(template, ctx) -> Iterator[str]:  # type: ignore[no-untyped-
         yield from _render_entities(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
     elif template == "docs":
         yield from _render_docs(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
+    elif template == "onboarding":
+        yield from _render_onboarding(ctx)  # type: ignore[no-untyped-call, misc, func-returns-value]
 
 
 _ZONE_BG = {
@@ -1808,7 +1825,45 @@ async def about_page() -> Any:
         health = {}
     checks = health.get("checks", {})
     docs = checks.get("document_count", {}).get("count", "—")
-    return render("about", api_rows=api_rows, health=health, docs=docs)
+    try:
+        from kos.license import is_activated
+
+        license_state = is_activated()
+    except Exception:
+        license_state = {"activated": False, "user_id": None, "plan": "Free"}
+    return render("about", api_rows=api_rows, health=health, docs=docs, license_state=license_state)
+
+
+@app.get("/onboarding", response_class=HTMLResponse, response_model=None)
+async def onboarding_page() -> Any:
+    """首运向导 — 5 分钟路径四步卡 (wizard-w4, 2026-12-17).
+
+    完成态检测: 第 1 步 = documents 计数 > 0; 第 2 步 = LanceDB vectors 目录非空.
+    """
+    doc_count: int = 0
+    vec_ready: bool = False
+    conn = None
+    try:
+        conn = _db_conn()
+        row = conn.execute("SELECT COUNT(*) FROM documents").fetchone()
+        doc_count = int(row[0]) if row else 0
+    except Exception as e:  # noqa: BLE001
+        # 库不可达按空库降级 (向导首屏不挡路), 留 warning 不静默吞
+        logger.warning("onboarding: documents 计数降级为空库: %s", e)
+        doc_count = 0
+    finally:
+        if conn is not None:
+            conn.close()
+    # 向量库是 LanceDB 目录 (非 sqlite): 目录存在且非空即视为已建索引
+    import os as _os
+    _home = Path(_os.environ.get("KOS_HOME", str(Path.home() / ".kos")))
+    _vec_dir = _home / "vectors"
+    try:
+        vec_ready = _vec_dir.is_dir() and any(_vec_dir.iterdir())
+    except OSError as e:
+        logger.warning("onboarding: vectors 目录探测降级为未建: %s", e)
+        vec_ready = False
+    return render("onboarding", doc_count=doc_count, vec_ready=vec_ready)
 
 
 @app.get("/ontology", response_class=HTMLResponse, response_model=None)
@@ -2555,7 +2610,12 @@ def _render_about(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     yield "</ol></div>"
     yield f'<div class="card"><p><span class="stat">{docs}</span> <span class="stat-label">已索引文档</span></p>'
     integ = checks.get("integrity", {})
-    yield f'<p style="margin-top:8px">库状态 <b class="{"status-ok" if integ.get("status")=="pass" else "status-warn"}">{integ.get("status", "—")}</b> · 检索/巡检/增量三服务由 launchd 常驻</p></div>'
+    yield f'<p style="margin-top:8px">库状态 <b class="{"status-ok" if integ.get("status")=="pass" else "status-warn"}">{integ.get("status", "—")}</b> · 检索/巡检/增量三服务由 launchd 常驻</p>'
+    lic = ctx.get("license_state") or {}
+    if lic.get("activated"):
+        yield f'<p style="margin-top:6px">授权 <b>Pro</b>（买断已激活）· 指纹 <code class="cmd">{lic.get("user_id", "")}</code></p></div>'
+    else:
+        yield '<p style="margin-top:6px">授权 <b>Free</b> · 本地全功能免费；买断激活：<code class="cmd">kos --license-activate &lt;key&gt;</code></p></div>'
     yield '<div class="card"><h2 style="margin-top:0">API 端点</h2>'
     for path, desc in api_rows:
         yield f'<div style="display:flex;gap:12px;padding:5px 0;border-bottom:1px solid var(--edge)"><code style="font-family:var(--mono);font-size:12px;color:var(--indigo)">{path}</code><span style="color:var(--ink2);font-size:12.5px">{desc}</span></div>'
@@ -2563,6 +2623,61 @@ def _render_about(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     yield '<aside class="side"><section><h4>部 署</h4><ul>'
     yield "<li><b>MBP</b> 写主 · 活库</li><li><b>mac04</b> 服务主 · VIP</li><li><b>NAS</b> 归档快照</li></ul></section>"
     yield '<section><h4>更 多</h4><ul><li><a href="/api/v1/health">health JSON</a></li><li><a href="/api/v1/stats">stats JSON</a></li></ul></section></aside></div>'
+
+
+def _render_onboarding(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
+    """首运向导 (wizard-w4): 空库横幅 + 四步路径卡 + 示例库侧栏.
+
+    完成态 (状态色只表状态): 第 1 步勾选 = docs>0, 第 2 步 = 向量库非空;
+    第 3/4 步是即时体验步骤 (搜索/浏览), 无库侧可检测的完成态.
+    """
+    doc_count = int(ctx.get("doc_count", 0) or 0)
+    vec_ready = bool(ctx.get("vec_ready", False))
+    yield "<h1>🧭 首运向导</h1>"
+    yield '<p class="hero-sub" style="margin:-12px 0 18px">四步走完 5 分钟路径——从空库到第一搜</p>'
+    if doc_count == 0:
+        yield '<div class="onb-banner">你的库是空的——先跑第 1 步</div>'
+    yield '<div class="layout"><div>'
+    # 第 1 步: 导入
+    yield f'<div class="step{" done" if doc_count > 0 else ""}">'
+    yield '<span class="step-no">1</span><div>'
+    yield "<h3>导入你的库</h3>"
+    yield "<p>把本地 Markdown 笔记扫进 KOS——先加 --dry-run 预览将要导入的文件，确认无误后去掉 --dry-run 真导入。</p>"
+    yield '<code class="cmd">kos ingest --dir ~/你的笔记目录 --zone 我的笔记 --dry-run</code>'
+    yield "</div></div>"
+    # 第 2 步: 建索引
+    yield f'<div class="step{" done" if vec_ready else ""}">'
+    yield '<span class="step-no">2</span><div>'
+    yield "<h3>建索引</h3>"
+    yield "<p>为导入的文档建检索索引——本地计算嵌入，视库大小需要几分钟到几十分钟。</p>"
+    yield '<code class="cmd">kos index --incremental</code>'
+    yield "</div></div>"
+    # 第 3 步: 第一搜
+    yield '<div class="step">'
+    yield '<span class="step-no">3</span><div>'
+    yield "<h3>第一搜</h3>"
+    yield "<p>导入示例库后，用下面三个词试试三臂检索（点击直达结果页）：</p>"
+    yield '<div class="zone-chips" style="margin:4px 0 2px">'
+    for word, enc in _ONBOARDING_QUERIES:
+        yield f'<a class="chip" href="/search?q={enc}">{word}</a>'
+    yield "</div></div>"
+    # 第 4 步: 看实体
+    yield '<div class="step">'
+    yield '<span class="step-no">4</span><div>'
+    yield "<h3>看实体</h3>"
+    yield "<p>浏览 KOS 自动抽取的实体网络。</p>"
+    yield '<p style="margin:6px 0 0"><a href="/entities">打开实体索引 →</a></p>'
+    yield "</div></div>"
+    yield "</div>"
+    # 侧栏: 示例库入口 + 库状态
+    yield '<aside class="side"><section><h4>示 例 库</h4>'
+    yield '<p style="font-size:12.5px;color:var(--ink2);margin:0 0 8px">先用内置示例内容试跑全流程：</p>'
+    yield '<code class="cmd" style="display:inline-block;overflow-wrap:anywhere">kos ingest --dir packages/kos/seeds --zone 示例库</code>'
+    yield "</section>"
+    yield '<section><h4>库 状 态</h4><ul>'
+    yield f'<li>文档 <b class="{"status-ok" if doc_count else "status-warn"}">{doc_count}</b> 份</li>'
+    yield f'<li>向量索引 <b class="{"status-ok" if vec_ready else "status-warn"}">{"已建" if vec_ready else "未建"}</b></li>'
+    yield "</ul></section></aside></div>"
 
 
 def render_raw(title: str, content_html: str) -> str:

@@ -870,3 +870,68 @@ def test_doc_page_markdown_structures(monkeypatch, tmp_path: Path):
     assert 'href="https://example.com"' in h          # http(s) 链接放行
     assert 'href="javascript' not in h               # 非 http(s) 不进 href (文本可留)
     assert "<script>alert" not in h and "&lt;script&gt;" in h  # XSS 转义
+
+
+# ── /onboarding 首运向导 + seeds 示例库 (wizard-w4) ──────────────
+
+
+def test_onboarding_empty_db_banner(monkeypatch, tmp_path: Path):
+    """向导空库态: documents=0 时顶部横幅提示先跑第 1 步, 步骤卡无完成勾选."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_db(tmp_path / "kos-index.sqlite")  # 空 schema 零行
+    client = TestClient(web_app.app)
+
+    r = client.get("/onboarding")
+    assert r.status_code == 200
+    assert "首运向导" in r.text
+    assert "你的库是空的——先跑第 1 步" in r.text
+    # 四步卡都在 (空库也展示路径)
+    for step in ("导入你的库", "建索引", "第一搜", "看实体"):
+        assert step in r.text
+    # 空库: 无完成态
+    assert "step done" not in r.text
+    # 建议查询芯片链到 /search (种子真实词汇)
+    assert 'href="/search?q=' in r.text and "卡片盒笔记法" in r.text
+
+
+def test_onboarding_full_db_steps_and_checkmark(monkeypatch, tmp_path: Path):
+    """向导非空态: docs>0 时不显示空库横幅, 第 1 步显示完成勾选."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")  # documents 2 行
+    client = TestClient(web_app.app)
+
+    r = client.get("/onboarding")
+    assert r.status_code == 200
+    assert "你的库是空的" not in r.text
+    # docs>0 → 第 1 步完成 (class 含 done; 向量库未建 → 第 2 步仍待办)
+    assert "step done" in r.text
+    # 第 4 步实体入口
+    assert 'href="/entities"' in r.text
+
+
+def test_seeds_ingest_fts_smoke(monkeypatch, tmp_path: Path):
+    """seeds/ 示例库: tmp KOS_HOME 经 kos ingest --dir 灌入后 FTS 能搜到种子词."""
+    import os
+    import subprocess
+
+    pkg_dir = Path(__file__).resolve().parent.parent  # packages/kos
+    seeds_dir = pkg_dir / "seeds"
+    cli = pkg_dir / "kos-cli.py"
+    assert seeds_dir.is_dir() and any(seeds_dir.glob("*.md")), "seeds 目录必须有示例 markdown"
+
+    env = {**os.environ, "KOS_HOME": str(tmp_path)}
+    r = subprocess.run(
+        [sys.executable, str(cli), "ingest", "--dir", str(seeds_dir), "--zone", "示例库"],
+        capture_output=True, text=True, timeout=120, cwd=str(pkg_dir), env=env)
+    assert r.returncode == 0, f"ingest 失败: {r.stderr[-400:]}"
+
+    conn = sqlite3.connect(str(tmp_path / "kos-index.sqlite"))
+    n_docs = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+    assert n_docs >= 6, f"种子应灌入 >=6 篇, 实际 {n_docs}"
+    # 写入与查询同一套 jieba 分词: 用实测 token 断言召回
+    for token, least in (("卡片盒", 1), ("菜园", 2), ("纪要", 1)):
+        hits = conn.execute(
+            "SELECT COUNT(*) FROM documents_fts WHERE documents_fts MATCH ?",
+            (f'"{token}"',)).fetchone()[0]
+        assert hits >= least, f"FTS 搜 '{token}' 期望 >= {least}, 实际 {hits}"
+    conn.close()

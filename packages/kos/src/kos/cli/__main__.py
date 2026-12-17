@@ -564,6 +564,9 @@ def main() -> None:
 """,
     )
     parser.add_argument("--json", action="store_true", help="Force JSON output (override --format)")
+    parser.add_argument("--license-generate", metavar="USER_ID", help="开发工具: 为 USER_ID 签发 license key (需 KOS_LICENSE_SECRET)")
+    parser.add_argument("--license-verify", metavar="KEY", help="验证 license key 并打印结果 JSON")
+    parser.add_argument("--license-activate", metavar="KEY", help="验证并激活 license (写入 {KOS_HOME}/config/license.key)")
     sub = parser.add_subparsers(dest="command")
 
     # domains
@@ -737,6 +740,13 @@ def main() -> None:
     p_ingest.add_argument("--schema", help="Eidos Schema 类型 (KnowledgeCard/Fact/OntologyNode)")
     p_ingest.add_argument("--zone", help="显式目标 zone (缺省写入 default zone, 绕过启发式)")
     p_ingest.add_argument("--files", nargs="+", metavar="FILE", help="仅摄入这些白名单文件 (source=绝对路径, 供 withdraw 反查)")
+    p_ingest.add_argument(
+        "--dir",
+        dest="dir_mode",
+        default=None,
+        metavar="DIR",
+        help="Obsidian vault 直迁: 递归摄入 DIR 下全部 *.md (跳过 .obsidian/.trash/隐藏目录); frontmatter tags->检索面, zone->目标域, aliases->预览报告",
+    )
     p_ingest.add_argument("--pipeline-input", help=argparse.SUPPRESS)
     p_ingest.add_argument("--pipeline-output", help=argparse.SUPPRESS)
 
@@ -809,6 +819,24 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    # license 快捷通道 (顶级 flag, 优先于子命令分发)
+    if args.license_generate is not None:
+        from kos.license import generate_license
+
+        print(generate_license(args.license_generate))
+        return
+    if args.license_verify is not None:
+        from kos.license import is_activated, verify_license
+
+        print(json.dumps(verify_license(args.license_verify), ensure_ascii=False, indent=2))
+        print(json.dumps(is_activated(), ensure_ascii=False, indent=2))
+        return
+    if args.license_activate is not None:
+        from kos.license import activate_license
+
+        print(json.dumps(activate_license(args.license_activate), ensure_ascii=False, indent=2))
+        return
+
     if agora_stdin_mode:
         import types
 
@@ -827,6 +855,7 @@ def main() -> None:
                     "dry_run": False,
                     "verbose": False,
                     "schema": None,
+                    "dir_mode": None,
                     "pipeline_input": None,
                     "pipeline_output": None,
                 }
@@ -964,8 +993,8 @@ def main() -> None:
     elif args.command == "ingest":
         from kos.commands.ingest import ingest_command  # type: ignore[import-not-found]
 
-        if not getattr(args, "path", None) and not getattr(args, "files", None):
-            print("错误: 请指定要扫描的目录. 例如: kos ingest <dir> (或 --files <f1> <f2> ...)")
+        if not getattr(args, "path", None) and not getattr(args, "files", None) and not getattr(args, "dir_mode", None):
+            print("错误: 请指定要扫描的目录. 例如: kos ingest <dir> / --dir <vault> (或 --files <f1> <f2> ...)")
             result = {"ok": False, "error": "missing required argument: path"}
         else:
             result = ingest_command(args)

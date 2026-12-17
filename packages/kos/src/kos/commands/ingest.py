@@ -233,7 +233,14 @@ def _store_document(record: dict[str, Any]) -> None:
         )
         conn.execute(
             "INSERT INTO documents_fts (doc_id,title,body,tags,canonical_path) VALUES (?,?,?,?,?)",
-            (record["doc_id"], fts_text(record["title"]), fts_text(record["body"]), "", record["canonical_path"]),
+            (
+                record["doc_id"],
+                fts_text(record["title"]),
+                fts_text(record["body"]),
+                # tags 通道: --dir vault 直迁从 frontmatter 映射; 旧路径无 tags 键 -> 空串, 行为不变
+                fts_text(record.get("tags", "")),
+                record["canonical_path"],
+            ),
         )
         conn.execute(
             """INSERT OR REPLACE INTO file_fingerprints
@@ -254,7 +261,154 @@ def _store_document(record: dict[str, Any]) -> None:
         conn.close()
 
 
+# ---- markdown 目录直迁 (Obsidian vault 一键导入) ----
+# 产品验收线: Obsidian 用户导入自己的库 5 分钟内出检索结果。
+# --dir dry-run 预览报告是这条 5 分钟路径的第一屏; 实跑复用 _build_record/_store_document 逐文件落库。
+
+
+def _parse_frontmatter(raw_text: str) -> dict[str, str]:
+    """手写 frontmatter 解析 (不引 yaml 依赖)。
+
+    只认首行 `---` 到下一个 `---` 之间的平面 `key: value` 行; 缩进嵌套行
+    (YAML 列表 `- item`、多行字符串) 不匹配即忽略 — Obsidian 常用的
+    tags/aliases/zone 都是平面字段, 够用 (YAGNI)。
+    """
+    lines = raw_text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return {}
+    kv: dict[str, str] = {}
+    for line in lines[1:]:
+        stripped = line.strip()
+        if stripped == "---":
+            break
+        match = re.match(r"^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$", stripped)
+        if match:
+            value = match.group(2).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            if value.startswith("[") and value.endswith("]"):
+                value = value[1:-1]
+            kv[match.group(1).lower()] = value.strip()
+    return kv
+
+
+def _split_frontmatter_list(value: str) -> list[str]:
+    """拆 frontmatter 列表值: 逗号/空格分隔; 剥 # 前缀 (Obsidian `#java` 惯用法 -> `java`), 不丢词。"""
+    return [t.lstrip("#") for t in re.split(r"[,\s]+", value or "") if t.strip("#")]
+
+
+def _iter_vault_markdown(root: Path) -> list[Path]:
+    """Obsidian vault 收集器: Path.rglob *.md, 跳过隐藏目录 (.obsidian/.trash 等皆以 . 开头)。"""
+    collected: list[Path] = []
+    for path in sorted(root.rglob("*.md")):
+        rel_parts = path.relative_to(root).parts
+        if any(part.startswith(".") for part in rel_parts[:-1]):
+            continue
+        if path.name.startswith("."):
+            continue
+        collected.append(path)
+    return collected
+
+
+def _ingest_vault_dir(args: Any, dir_target: str) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    """--dir 模式: 递归摄入 vault 下全部 *.md, frontmatter 语义映射。
+
+    - tags -> documents_fts.tags (检索面)
+    - zone -> 目标域 (CLI --zone 优先; 缺省回落 frontmatter zone, 再回落 default)
+    - aliases -> dry-run 预览报告的实体别名候选 (不建实体; 实跑存 metadata 供反查)
+    """
+    root = Path(dir_target).expanduser().resolve()
+    if not root.is_dir():
+        print(f"Error: --dir path is not a directory: {root}", file=sys.stderr)
+        return {"ok": False, "error": "not_a_directory", "found": 0, "indexed": 0}
+
+    dry_run = bool(getattr(args, "dry_run", False))
+    verbose = bool(getattr(args, "verbose", False))
+    cli_zone = getattr(args, "zone", None)
+    if cli_zone is not None and (not cli_zone or "::" in cli_zone):
+        print("Error: --zone must be a non-empty name without '::'", file=sys.stderr)
+        return {"ok": False, "error": "invalid_zone", "found": 0, "indexed": 0}
+
+    files = _iter_vault_markdown(root)
+
+    # 预扫描: 读文本 + frontmatter, 统计与 dry-run 报告共用 (读盘无写入)
+    total_chars = 0
+    tag_counts: dict[str, int] = {}
+    zone_counts: dict[str, int] = {}
+    alias_candidates: dict[str, list[str]] = {}
+    titles: list[str] = []
+    items: list[dict[str, Any]] = []
+    for path in files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        fm = _parse_frontmatter(text)
+        fm_zone = fm.get("zone") or ""
+        if not fm_zone or "::" in fm_zone:
+            fm_zone = DEFAULT_ZONE
+        zone = cli_zone or fm_zone
+        tags = _split_frontmatter_list(fm.get("tags", ""))
+        aliases = _split_frontmatter_list(fm.get("aliases", ""))
+        title = _first_heading(text, path.stem)
+        items.append({"path": path, "text": text, "zone": zone, "tags": tags, "aliases": aliases})
+        total_chars += len(text)
+        for tag in tags:
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        zone_counts[zone] = zone_counts.get(zone, 0) + 1
+        if aliases:
+            alias_candidates[title] = aliases
+        titles.append(title)
+
+    if dry_run:
+        print(f"[vault dry-run] 发现 {len(files)} 篇 markdown (root: {root})")
+        print(f"[vault dry-run] 总字数: {total_chars}")
+        top_tags = sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+        tag_line = ", ".join(f"{tag}({count})" for tag, count in top_tags) or "(无)"
+        print(f"[vault dry-run] tags top10: {tag_line}")
+        zone_line = ", ".join(f"{z}({count})" for z, count in sorted(zone_counts.items())) or "(无)"
+        print(f"[vault dry-run] zone 推断: {zone_line}")
+        if titles:
+            print("[vault dry-run] 标题样例:")
+            for sample in titles[:5]:
+                print(f"  - {sample}")
+        if alias_candidates:
+            print("[vault dry-run] 实体别名候选 (仅报告, 不建实体):")
+            for title, aliases in list(alias_candidates.items())[:5]:
+                print(f"  - {title}: {', '.join(aliases)}")
+        return {
+            "ok": True,
+            "dry_run": True,
+            "found": len(files),
+            "indexed": 0,
+            "total_chars": total_chars,
+            "tags_top": top_tags,
+            "zones": sorted(zone_counts.items()),
+            "aliases": dict(list(alias_candidates.items())[:10]),
+        }
+
+    indexed = 0
+    for item in items:
+        record = _build_record(item["path"], root, zone=item["zone"], source=str(item["path"]))
+        if item["tags"]:
+            record["tags"] = " ".join(item["tags"])
+        if item["aliases"]:
+            metadata = json.loads(record["metadata_json"])
+            metadata["frontmatter_aliases"] = item["aliases"]
+            record["metadata_json"] = json.dumps(metadata, ensure_ascii=False)
+        _store_document(record)
+        indexed += 1
+        if verbose:
+            print(f"indexed {item['path'].relative_to(root)} -> zone={item['zone']}")
+    print(f"[vault] indexed {indexed}/{len(files)} markdown files from {root}")
+    return {"ok": True, "dry_run": False, "found": len(files), "indexed": indexed, "skipped": 0}
+
+
 def ingest_command(args) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    dir_target = getattr(args, "dir_mode", None)
+    if dir_target and getattr(args, "files", None):
+        print("Error: --dir 与 --files 互斥, 二选一", file=sys.stderr)
+        return {"ok": False, "error": "dir_files_mutually_exclusive", "found": 0, "indexed": 0, "skipped": 0}
+    if dir_target:
+        return _ingest_vault_dir(args, dir_target)
+
     root = Path(getattr(args, "path", None) or ".").expanduser().resolve()
     dry_run = bool(getattr(args, "dry_run", False))
     verbose = bool(getattr(args, "verbose", False))
