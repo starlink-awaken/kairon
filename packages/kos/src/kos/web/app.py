@@ -586,6 +586,14 @@ def _zone_bg(z: str, i: int = 0) -> str:
     return _ZONE_BG.get(z, ["var(--plum)", "var(--teal)", "var(--ink2)"][i % 3])
 
 
+_CANON_TAIL_RE = re.compile(r"\s*[—-]\s*canonical at\s.*$")
+
+
+def _clean_desc(desc: str) -> str:
+    """J25: ingest 机器尾巴「— canonical at <path>」不进人读面."""
+    return _CANON_TAIL_RE.sub("", desc).rstrip(" —-")
+
+
 def _jump_form(path: str, hiddens: str) -> str:
     return ('<form method="get" action="' + path + '" style="display:flex;gap:4px;align-items:center;margin:0">' + hiddens
             + '<input type="number" name="page" min="1" style="width:64px;font-size:12px;padding:2px 4px" value="" placeholder="页" aria-label="跳转到页">'
@@ -857,7 +865,7 @@ def _render_ontology(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
             yield f'<a href="/entity/{e["entity_id"]}" class="entity-card" style="text-decoration:none">'
             yield f'<div class="ename">{icon} {e["label"]}</div>'
             # Mini description snippet
-            desc = (e.get("description") or "").replace("\n", " ")[:60]
+            desc = _clean_desc((e.get("description") or "").replace("\n", " "))[:60]
             if desc and e.get("entity_type") != "Document":
                 yield f'<div class="edesc">{desc}</div>'
             yield f'<div class="emeta"><span>{e.get("primary_zone", "")}</span></div>'
@@ -916,7 +924,7 @@ def _render_entity(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         if v not in (None, ""):
             yield f'<tr><th>{k}</th><td>{escape(str(v))}</td></tr>'
     yield "</tbody></table>"
-    desc = (e.get("description") or "").strip()
+    desc = _clean_desc((e.get("description") or "").strip())
     if desc:
         yield '<div style="margin-top:10px;font-size:13px;line-height:1.6;color:var(--ink)">'
         for line in desc.split("\n")[:15]:
@@ -1159,8 +1167,7 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         eid = str(r.get("entity_id", ""))
         label = str(r.get("label", "") or eid)
         etype = str(r.get("entity_type", "") or "Concept")
-        desc = str(r.get("description", "") or "")
-        desc = re.split(r"\s*[—-]\s*canonical at\s", desc)[0]  # 机器后缀不进卡
+        desc = _clean_desc(str(r.get("description", "") or ""))
         conf = float(r.get("confidence", 0) or 0)
         bg = _ENTITY_TYPE_BG.get(etype, "var(--ink2)")
         yield (
