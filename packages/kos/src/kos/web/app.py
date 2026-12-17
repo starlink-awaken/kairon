@@ -1692,6 +1692,16 @@ async def patrol_page() -> Any:
                 "mirror": str(_rows[-1].get("mirror") or ""),
                 "spark_ms": _spark_path(_ms_seq, 260, 30),
                 "spark_band": _spark_band(_ok_seq, 260, 8),
+                # 库规模 24h 趋势 (P11 顺手计数; 旧心跳行无此字段自动缺省)
+                "docs_now": _rows[-1].get("docs_n"),
+                "ents_now": _rows[-1].get("ent_n"),
+                "rels_now": _rows[-1].get("rel_n"),
+                "spark_docs": _spark_path(
+                    [r["docs_n"] for r in _rows if r.get("docs_n") is not None], 150, 26),
+                "spark_ents": _spark_path(
+                    [r["ent_n"] for r in _rows if r.get("ent_n") is not None], 150, 26),
+                "spark_rels": _spark_path(
+                    [r["rel_n"] for r in _rows if r.get("rel_n") is not None], 150, 26),
                 # 告警史 (state 文件 alerted dict, epoch 转可读) + 24h FAIL 轮明细
                 "alerts": sorted(
                     ({"probe": k.split("|")[0], "detail": k.split("|", 1)[1] if "|" in k else "",
@@ -2364,6 +2374,21 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
                    f'aria-label="24 小时主面状态色带">{hb["spark_band"]}</svg></div>')
         if hb.get("mirror"):
             yield f'<p class="count-note" style="margin:6px 0 0">{escape(hb["mirror"])}</p>'
+        # 库规模 24h 趋势（P11 顺手计数; 纸感三联小卡）
+        if hb.get("spark_docs"):
+            def _trend_card(title: str, now: Any, path: str) -> str:
+                return (f'<div style="flex:1;min-width:120px;padding:8px 10px;'
+                        f'border:1px solid var(--line);border-radius:8px;background:var(--paper)">'
+                        f'<div style="font-size:10.5px;color:var(--ink2)">{title} '
+                        f'<b style="font-size:13px;color:var(--ink)">{now if now is not None else "—"}</b></div>'
+                        f'<svg width="150" height="26" viewBox="0 0 150 26" role="img" '
+                        f'aria-label="{title} 24小时趋势"><path d="{path}" fill="none" '
+                        f'stroke="var(--moss)" stroke-width="1.2"/></svg></div>')
+            yield ('<div style="display:flex;gap:8px;margin:10px 0 2px;flex-wrap:wrap">'
+                   + _trend_card("文档", hb.get("docs_now"), hb["spark_docs"])
+                   + _trend_card("实体", hb.get("ents_now"), hb["spark_ents"])
+                   + _trend_card("关系", hb.get("rels_now"), hb["spark_rels"])
+                   + '</div>')
     else:
         yield '<p class="count-note">暂无心跳（探针 com.genesis.kos-probe 每 5 分钟落一条）。</p>'
     lag = hb.get("index_lag_s")
