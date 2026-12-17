@@ -1,6 +1,8 @@
 import os
 
 import pytest
+
+pytest.importorskip("deepeval", reason="deepeval 为可选评测依赖, 缺失时跳过收集 (不进主依赖)")
 from deepeval import assert_test
 from deepeval.metrics import ContextualRelevancyMetric, FaithfulnessMetric
 from deepeval.test_case import LLMTestCase
