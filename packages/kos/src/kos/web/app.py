@@ -1747,7 +1747,7 @@ async def patrol_page() -> Any:
                                   .get("alerted", {})).items()),
                     key=lambda a: a["at"], reverse=True)[:8],
                 "fails": [{"ts": str(r.get("ts") or "")[5:16],
-                           "detail": str(r.get("fail_detail") or "")[:80]}
+                           "detail": str(r.get("fail_detail") or "")[:160]}
                           for r in _rows if not r.get("main_ok")][-8:],
             }
     except Exception:
