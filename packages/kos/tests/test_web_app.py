@@ -521,7 +521,7 @@ def _init_full_db(db_path: Path) -> None:
     conn = sqlite3.connect(str(db_path))
     conn.executescript(_FULL_SCHEMA)
     rows = [
-        ("P:alice", "Person", "爱丽丝", "测试人物甲", "personal", 0.9),
+        ("P:alice", "Person", "爱丽丝", "测试人物甲 — canonical at /Users/x/CARDS.md", "personal", 0.9),
         ("P:bob", "Person", "鲍勃", "测试人物乙", "personal", 0.8),
         ("O:acme", "Organization", "Acme 组织", "测试组织", "bos_registry", 0.7),
         ("C:iso", "Concept", "孤岛概念", "无文档关联, linked 筛选负向锚点", "personal", 0.5),
@@ -681,6 +681,9 @@ def test_entities_page_lists_and_filters(monkeypatch, tmp_path: Path):
     assert r3.status_code == 200
     assert "爱丽丝" in r3.text
     assert "Acme 组织" not in r3.text
+    # canonical 机器后缀展示层过滤 (J25 判例): 摘录有人读部分, 路径尾巴不进卡
+    assert "测试人物甲" in r3.text
+    assert "canonical at" not in r3.text
 
     # 实体 id 含冒号必须 URL 编码, 否则 /entity/{id} 路由解析不到
     assert "/entity/P%3Aalice" in r3.text
