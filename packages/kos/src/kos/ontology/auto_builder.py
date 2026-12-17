@@ -655,6 +655,64 @@ class AutoBuilder:
     LINK_STOP_TOKENS = {"的", "与", "和", "及", "或", "在", "为", "对", "中", "之"}
     _DEEP_CLONE_RE = re.compile(r"^[A-Za-z]+ *[:：]")
 
+    # ── 元模型 (metamodel) ────────────────────────────────
+    # 类型层级: parent 指向上级类型 (Concept 为泛型根); color 对齐 web 维度色
+    ENTITY_TYPE_META: list[tuple[str, str, str, str, str]] = [
+        # (type, parent, display_name, color, description)
+        ("Concept", "", "概念", "var(--indigo)", "泛型根——未细分概念的兜底类型"),
+        ("Person", "", "人物", "var(--seal)", "自然人 (SSOT 人工映射或文档抽取)"),
+        ("Organization", "", "组织", "var(--moss)", "机构/公司/医院/政府单位"),
+        ("Project", "Concept", "项目", "var(--teal)", "有目标有周期的工作单元"),
+        ("Event", "Concept", "事件", "var(--amber)", "时间点或时间段发生的事"),
+        ("Document", "Concept", "文档", "var(--ink2)", "文档本体作为实体 (自引用)"),
+        ("Technology", "Concept", "技术", "var(--indigo)", "工具/框架/技术名词"),
+        ("Method", "Concept", "方法", "var(--indigo)", "方法论/流程/做法"),
+        ("Metric", "Concept", "指标", "var(--amber)", "可量化测度的名词"),
+        ("system", "", "系统实体", "var(--ink3)", "索引器管道自身实体 (KOS/CARDS 等)"),
+    ]
+    # 谓词约束: domain/range 为 entity_type; SSOT_ORG_PREDICATES 的结晶
+    PREDICATE_META: list[tuple[str, str, str, float, str]] = [
+        # (predicate, domain, range_type, confidence_floor, description)
+        ("works_at", "Person", "Organization", 0.85, "任职关系 (SSOT 确认级)"),
+        ("previously_at", "Person", "Organization", 0.85, "既往任职"),
+        ("manages", "Person", "Organization", 0.7, "管理"),
+        ("leads", "Person", "Organization", 0.85, "领导 (SSOT)"),
+        ("supervised_by", "Organization", "Organization", 0.7, "上下级单位"),
+        ("supplies_to", "Organization", "Organization", 0.7, "供应"),
+        ("collaborates_with", "Organization", "Organization", 0.7, "协作"),
+        ("married_to", "Person", "Person", 0.9, "婚姻 (SSOT)"),
+        ("parent_of", "Person", "Person", 0.9, "亲子 (SSOT)"),
+        ("child_of", "Person", "Person", 0.9, "反向亲子"),
+        ("contact_for", "Person", "Organization", 0.85, "对接联系人"),
+        ("related_to", "", "", 0.0, "泛共现兜底 (无约束)"),
+        ("discusses", "", "Concept", 0.0, "文档-主题共现"),
+        ("part_of", "", "", 0.0, "部分-整体"),
+    ]
+
+    def ensure_metamodel(self) -> dict[str, int]:
+        """建元模型表并灌入类型层级/谓词约束 (幂等 INSERT OR REPLACE).
+
+        元建模实义: 散在代码常量 (SSOT_ORG_PREDICATES/类型色标) 的本体知识
+        结晶为库内元数据——/modeling 页与一致性检查都从这读, 代码常量退位为
+        种子。auto_builder 真跑属授权写面 (INC-20261215g 同源)。
+        """
+        self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS kos_entity_type_meta (
+                type TEXT PRIMARY KEY, parent TEXT, display_name TEXT,
+                color TEXT, description TEXT);
+            CREATE TABLE IF NOT EXISTS kos_predicate_meta (
+                predicate TEXT PRIMARY KEY, domain TEXT, range_type TEXT,
+                confidence_floor REAL, description TEXT);
+        """)
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO kos_entity_type_meta VALUES (?,?,?,?,?)",
+            self.ENTITY_TYPE_META)
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO kos_predicate_meta VALUES (?,?,?,?,?)",
+            self.PREDICATE_META)
+        self.conn.commit()
+        return {"types": len(self.ENTITY_TYPE_META), "predicates": len(self.PREDICATE_META)}
+
     def link_concept_islands(self, dry_run: bool = True, deep: bool = False) -> dict[str, Any]:
         """给无文档关联的 Concept 实体回填 kos_entity_docs (gra 臂供血).
 
@@ -793,7 +851,13 @@ class AutoBuilder:
 if __name__ == "__main__":
     import sys
 
-    if "--reopen" in sys.argv:
+    if "--metamodel" in sys.argv:
+        # 元模型初始化: 建表+灌类型层级/谓词约束 (幂等)
+        builder = AutoBuilder()
+        import json as _json
+        print(_json.dumps(builder.ensure_metamodel(), ensure_ascii=False))
+        builder.close()
+    elif "--reopen" in sys.argv:
         # 选择性重开: 只清指定 zone 的 _auto_build_meta (列名死局时代假标记),
         # 历史真标记与其它 zone 不动。--zone 必填; 配合 --dry-run 先看将清
         # 多少行, 不带 --dry-run 直接清。

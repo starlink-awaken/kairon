@@ -980,24 +980,54 @@ def _render_modeling(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     # ── 类型系统 ──
     yield '<div class="card" style="padding:14px 16px;margin-bottom:16px">'
     yield f'<h2 style="margin:0 0 8px">类 型 系 统 · {len(type_rows)} 类</h2>'
-    yield '<table class="paper-table"><thead><tr><th>entity_type</th><th class="num">实例数</th><th>示例实体</th></tr></thead><tbody>'
+    yield '<table class="paper-table"><thead><tr><th>类型</th><th>层级</th><th class="num">实例数</th><th>示例实体</th></tr></thead><tbody>'
     for row in type_rows:
         ex = " · ".join(
             f'<a href="/entity/{quote(eid, safe="")}">{escape(str(lbl))}</a>'
             for lbl, eid in row.get("examples", []))
-        yield (f'<tr><td>{escape(str(row.get("type", "")))}</td>'
+        tname = str(row.get("type", ""))
+        dn = str(row.get("display_name") or "")
+        parent = str(row.get("parent") or "")
+        hier = (f'<span style="color:var(--ink3)">{escape(parent)} →</span> ' if parent else "") + f"<b>{escape(tname)}</b>"
+        dn_html = f' <span style="color:var(--ink3)">{escape(dn)}</span>' if dn else ""
+        yield (f'<tr><td>{hier}{dn_html}</td>'
+               f'<td style="color:var(--ink3);font-size:11.5px">{"子类型" if parent else "根类型"}</td>'
                f'<td class="num">{int(row.get("count", 0))}</td><td>{ex}</td></tr>')
     yield "</tbody></table></div>"
     # ── 谓词表 ──
     n_total = pred_rows[0].get("n_total", len(pred_rows)) if pred_rows else 0
     yield '<div class="card" style="padding:14px 16px;margin-bottom:16px">'
     yield f'<h2 style="margin:0 0 8px">谓 词 表 · {n_total} 种</h2>'
-    yield '<table class="paper-table"><thead><tr><th>predicate</th><th class="num">使用次数</th><th>示例对</th></tr></thead><tbody>'
+    yield '<table class="paper-table"><thead><tr><th>predicate</th><th>约束 (domain → range)</th><th class="num">使用次数</th><th>示例对</th></tr></thead><tbody>'
     for row in pred_rows:
+        dom = str(row.get("domain") or "")
+        rng = str(row.get("range_type") or "")
+        cons = (f'<span style="color:var(--seal)">{escape(dom)}</span>'
+                f' <span style="color:var(--ink3)">→</span> '
+                f'<span style="color:var(--moss)">{escape(rng)}</span>') if (dom and rng) else \
+               '<span style="color:var(--ink3)">无约束</span>'
         yield (f'<tr><td>{escape(str(row.get("pred", "")))}</td>'
+               f'<td style="font-size:11.5px">{cons}</td>'
                f'<td class="num">{int(row.get("count", 0))}</td>'
                f'<td>{escape(str(row.get("ex_s", "")))} <span style="color:var(--seal)">→</span> {escape(str(row.get("ex_t", "")))}</td></tr>')
     yield "</tbody></table></div>"
+    # ── 元模型一致性 (domain-range 违例, 实时只读) ──
+    violations = ctx.get("violations", [])
+    yield '<div class="card" style="padding:14px 16px;margin-bottom:16px;border-left:3px solid '
+    yield 'var(--moss)" >' if not violations else 'var(--seal)">'
+    yield f'<h2 style="margin:0 0 8px">元 模 型 一 致 性 · {len(violations)} 组违例</h2>'
+    if violations:
+        yield '<table class="paper-table"><thead><tr><th>谓词</th><th>实际 source → target</th><th class="num">条数</th></tr></thead><tbody>'
+        for v in violations:
+            yield (f'<tr><td>{escape(str(v.get("pred", "")))}</td>'
+                   f'<td style="font-size:11.5px;color:var(--ink2)">'
+                   f'{escape(str(v.get("src_type", "")))} → {escape(str(v.get("tgt_type", "")))}</td>'
+                   f'<td class="num">{int(v.get("n", 0))}</td></tr>')
+        yield "</tbody></table>"
+        yield '<p class="count-note" style="margin:8px 0 0">违例 = 约束谓词的端点类型与元模型不符 —— 抽取噪声或类型缺口信号</p>'
+    else:
+        yield '<p class="count-note" style="margin:4px 0 0">✓ 全部约束谓词的端点类型符合元模型</p>'
+    yield "</div>"
     # ── 本体元信息 ──
     if meta_rows:
         yield '<div class="card" style="padding:14px 16px">'
@@ -1909,12 +1939,49 @@ async def modeling_page() -> Any:
                 "SELECT key, value FROM kos_ontology_meta ORDER BY key").fetchall()]
         except Exception:
             meta_rows = []
+        # ── 元模型 (metamodel): 类型层级 / 谓词约束 / domain-range 违例 ──
+        try:
+            tm = [dict(r) for r in conn.execute(
+                "SELECT m.type, m.parent, m.display_name, m.color, m.description, "
+                "(SELECT COUNT(*) FROM kos_entities e WHERE e.entity_type = m.type) AS n "
+                "FROM kos_entity_type_meta m ORDER BY n DESC, m.type").fetchall()]
+            type_meta = {str(r["type"]): r for r in tm}
+            for row in type_rows:
+                m = type_meta.get(str(row["type"]))
+                if m:
+                    row["parent"] = str(m.get("parent") or "")
+                    row["display_name"] = str(m.get("display_name") or "")
+            pred_meta = {str(r[0]): dict(zip(
+                ("predicate", "domain", "range_type", "confidence_floor", "description"), r))
+                for r in conn.execute(
+                    "SELECT predicate, domain, range_type, confidence_floor, description "
+                    "FROM kos_predicate_meta").fetchall()}
+            for row in pred_rows:
+                pm = pred_meta.get(str(row["pred"]))
+                if pm:
+                    row["domain"] = str(pm.get("domain") or "")
+                    row["range_type"] = str(pm.get("range_type") or "")
+            # 违例: 约束谓词的 source/target 类型不符 (实时算, 只读)
+            violations = [dict(r) for r in conn.execute("""
+                SELECT r.relation_type AS pred,
+                       se.entity_type AS src_type, te.entity_type AS tgt_type,
+                       COUNT(*) AS n
+                FROM kos_relations r
+                JOIN kos_predicate_meta pm ON pm.predicate = r.relation_type
+                 AND pm.domain != '' AND pm.range_type != ''
+                JOIN kos_entities se ON se.entity_id = r.source_id
+                 AND se.entity_type != pm.domain
+                JOIN kos_entities te ON te.entity_id = r.target_id
+                 AND te.entity_type != pm.range_type
+                GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 12""").fetchall()]
+        except Exception:
+            violations = []
     except Exception:
         type_rows, pred_rows, meta_rows = [], [], []
     finally:
         if conn is not None:
             conn.close()
-    return render("modeling", type_rows=type_rows, pred_rows=pred_rows, meta_rows=meta_rows)
+    return render("modeling", type_rows=type_rows, pred_rows=pred_rows, meta_rows=meta_rows, violations=violations)
 
 
 @app.get("/doc/{doc_id}", response_class=HTMLResponse, response_model=None)
