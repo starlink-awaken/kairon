@@ -2014,15 +2014,27 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     pg_ssot = ctx.get("pred_global_ssot", [])
     pg_auto = ctx.get("pred_global_auto", [])
     if pg_ssot or pg_auto:
-        yield '<div class="pred-legend" style="margin-top:2px">'
-        if pg_ssot:
-            yield '<span class="pl" style="font-weight:600"><span class="dot" style="background:var(--seal)"></span>SSOT 确认级</span>'
-            for p, n in pg_ssot[:10]:
-                yield f'<span class="pl">{escape(p)} <span class="n">{n}</span></span>'
-        if pg_auto:
-            yield '<span class="pl" style="font-weight:600"><span class="dot" style="background:var(--ink3)"></span>共现派生</span>'
-            for p, n in pg_auto:
-                yield f'<span class="pl">{escape(p)} <span class="n">{n}</span></span>'
+        # 谓词分布水平条形 (业内分布可视化标准形): 长度∝log 计数 — SSOT 与
+        # 共现差两个数量级, 线性比例会让共现条全瘪, log 让小值仍可比
+        import math as _m
+        _rows_all = [(p, n, True) for p, n in pg_ssot[:10]] + \
+                    [(p, n, False) for p, n in pg_auto[:6]]
+        _maxlog = max((_m.log10(n) + 1 for _, n, _ in _rows_all if n > 0), default=1)
+        yield '<div class="pred-legend" style="margin-top:2px;flex-direction:column;align-items:stretch;gap:3px">'
+        for p, n, is_ssot in _rows_all:
+            w = ((_m.log10(n) + 1) / _maxlog * 100) if n > 0 else 2
+            bar_c = "var(--seal)" if is_ssot else "var(--ink3)"
+            yield (f'<span style="display:flex;align-items:center;gap:8px;font-size:11.5px">'
+                   f'<span style="width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+                   f'font-family:var(--mono);color:var(--ink2)">{escape(p)}</span>'
+                   f'<span style="flex:1;height:9px;border-radius:2px;background:var(--well,#efe9de);'
+                   f'overflow:hidden"><span style="display:block;height:100%;width:{w:.0f}%;'
+                   f'background:{bar_c};opacity:.75"></span></span>'
+                   f'<span style="width:44px;text-align:right;font-variant-numeric:tabular-nums;'
+                   f'color:{bar_c}">{n}</span></span>')
+        yield (f'<span style="font-size:10.5px;color:var(--ink-soft,#8a8175)">'
+               f'<span class="dot" style="background:var(--seal)"></span>SSOT 确认级 · '
+               f'<span class="dot" style="background:var(--ink3)"></span>共现派生 · 条长∝log₁₀(计数)</span>')
         yield "</div>"
     type_order = ["Person", "Organization", "Project", "Concept", "Event", "Document"]
     icons = {"Person": "👤", "Organization": "🏢", "Project": "📋", "Concept": "💡", "Event": "📅", "Document": "📄"}
@@ -2073,14 +2085,25 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         # 分域陈旧度: 单一百分比只能说明"库老", 分域才知道该动哪里
         zones_f = [z for z in fres.get("by_zone", []) if z.get("total", 0) >= 10]
         if zones_f:
-            yield '<table class="paper-table" style="margin-top:10px;font-size:11.5px"><thead><tr><th>zone</th><th class="num">陈旧/总数</th><th class="num">比例</th></tr></thead><tbody>'
+            # 水平双色堆叠条 (业内 stale/fresh 标准可视化): stale 段 amber 透明度
+            # 随占比加深, fresh 段 moss — 一眼看出哪个域老了, 数字退居其后
+            yield '<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px">'
             for z in zones_f[:6]:
+                zt = int(z.get("total", 0))
+                zs = int(z.get("stale", 0))
                 zp = float(z.get("pct", 0))
+                fp = 100.0 - zp
                 zc = "var(--amber)" if zp >= 60 else "var(--ink2,#6b6257)"
-                yield (f'<tr><td>{escape(str(z.get("zone", "")))}</td>'
-                       f'<td class="num">{int(z.get("stale", 0))}/{int(z.get("total", 0))}</td>'
-                       f'<td class="num" style="color:{zc}">{zp:.1f}%</td></tr>')
-            yield "</tbody></table>"
+                yield (f'<div style="display:flex;align-items:center;gap:8px;font-size:11.5px">'
+                       f'<span style="width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'
+                       f'font-family:var(--mono);color:var(--ink2)">{escape(str(z.get("zone", "")))}</span>'
+                       f'<span style="flex:1;height:10px;border-radius:2px;overflow:hidden;display:flex;'
+                       f'background:var(--well,#efe9de)">'
+                       f'<span style="width:{zp:.1f}%;background:var(--amber);opacity:{0.45 + zp / 200:.2f}"></span>'
+                       f'<span style="width:{fp:.1f}%;background:var(--moss);opacity:.35"></span></span>'
+                       f'<span style="width:86px;text-align:right;font-variant-numeric:tabular-nums;color:{zc}">'
+                       f'{zp:.1f}% <span style="color:var(--ink-soft,#8a8175)">{zs}/{zt}</span></span></div>')
+            yield "</div>"
     else:
         yield f'<p>{fres.get("error", "—")}</p>'
     yield "</div>"
