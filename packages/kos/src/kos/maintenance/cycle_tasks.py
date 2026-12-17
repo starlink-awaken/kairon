@@ -117,14 +117,51 @@ def run_freshness() -> dict:
             "window_days": 90, "by_zone": by_zone}
 
 
+def run_meta_drift() -> dict:
+    """元模型漂移检查 — 库内谓词/实体类型 vs kos_*_meta 注册表。
+
+    只读报告不阻断: 新谓词出现说明某条写面绕过了元模型注册
+    (或元模型落后于业务), 提醒补 PREDICATE_META / ENTITY_TYPE_META。
+    """
+    conn = _kos_db()
+    try:
+        registered_pred = {str(r[0]) for r in conn.execute(
+            "SELECT predicate FROM kos_predicate_meta").fetchall()}
+    except sqlite3.OperationalError:
+        registered_pred = set()  # 元模型表未初始化 (--metamodel 未跑)
+    pred_drift = [
+        {"predicate": str(rt), "count": int(n)}
+        for rt, n in conn.execute(
+            "SELECT relation_type, COUNT(*) FROM kos_relations "
+            "GROUP BY relation_type ORDER BY 2 DESC").fetchall()
+        if str(rt) not in registered_pred
+    ][:5]
+    try:
+        registered_type = {str(r[0]) for r in conn.execute(
+            "SELECT type FROM kos_entity_type_meta").fetchall()}
+    except sqlite3.OperationalError:
+        registered_type = set()
+    type_drift = [
+        {"type": str(et), "count": int(n)}
+        for et, n in conn.execute(
+            "SELECT entity_type, COUNT(*) FROM kos_entities "
+            "GROUP BY entity_type ORDER BY 2 DESC").fetchall()
+        if str(et) not in registered_type
+    ][:5]
+    return {"unregistered_predicates": pred_drift,
+            "unregistered_entity_types": type_drift}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="kos cycle tasks")
     ap.add_argument("--subscriptions", action="store_true")
     ap.add_argument("--consensus", action="store_true")
     ap.add_argument("--freshness", action="store_true")
     ap.add_argument("--snapshot", action="store_true")
+    ap.add_argument("--drift", action="store_true")
     args = ap.parse_args()
-    run_all = not (args.subscriptions or args.consensus or args.freshness or args.snapshot)
+    run_all = not (args.subscriptions or args.consensus or args.freshness
+                   or args.snapshot or args.drift)
 
     out: dict = {"timestamp": datetime.now().isoformat(timespec="seconds")}
     if args.subscriptions or run_all:
@@ -147,6 +184,11 @@ def main() -> int:
             out["snapshot"] = run_snapshot()
         except Exception as e:
             out["snapshot"] = {"error": f"{type(e).__name__}: {e}"}
+    if args.drift or run_all:
+        try:
+            out["meta_drift"] = run_meta_drift()
+        except Exception as e:
+            out["meta_drift"] = {"error": f"{type(e).__name__}: {e}"}
 
     print(json.dumps(out, ensure_ascii=False, default=str))
     return 0

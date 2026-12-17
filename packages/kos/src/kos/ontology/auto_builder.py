@@ -669,6 +669,7 @@ class AutoBuilder:
         ("Method", "Concept", "方法", "var(--indigo)", "方法论/流程/做法"),
         ("Metric", "Concept", "指标", "var(--amber)", "可量化测度的名词"),
         ("system", "", "系统实体", "var(--ink3)", "索引器管道自身实体 (KOS/CARDS 等)"),
+        ("location", "", "地点", "var(--moss)", "地理位置/场所 (漂移检查补注册, 判例: 金隅畅和园)"),
     ]
     # 谓词约束: domain/range 为 entity_type; SSOT_ORG_PREDICATES 的结晶
     PREDICATE_META: list[tuple[str, str, str, float, str]] = [
@@ -687,7 +688,66 @@ class AutoBuilder:
         ("related_to", "", "", 0.0, "泛共现兜底 (无约束)"),
         ("discusses", "", "Concept", 0.0, "文档-主题共现"),
         ("part_of", "", "", 0.0, "部分-整体"),
+        # 漂移检查首跑补注册 (2026-12-17): 库内已存在但未登记的写面
+        ("involves", "Person", "Organization", 0.85, "人员参与/涉及 (SSOT 导入, 832 条)"),
+        ("supervises", "Person", "Person", 0.7, "督导 (孤例补登记)"),
+        ("sibling_of", "Person", "Person", 0.9, "同辈 (SSOT)"),
+        ("responsible_for", "Person", "", 0.7, "负责 (range 宽)"),
+        ("previously_seconded_to", "Person", "Organization", 0.85, "既往借调"),
     ]
+
+    # ── 概念细分 (结构化第二级) ──────────────────────────
+    # 规则道: label 后缀模式判型 (dry-run 审签门默认, --commit 落库)。
+    # 纯英文 label 9658 条质量混杂 (真技术词+抽取噪声), 规则道不碰——LLM 慢道。
+    CONCEPT_REFINE_RULES: list[tuple[str, str]] = [
+        # (子类, 后缀词元组) — 顺序即优先级; 只认 endswith (含分支短词误分判例)
+        ("Method", ("方法论", "方法", "流程", "步骤", "模式")),
+        ("Technology", ("技术", "框架", "数据库", "语言", "协议", "算法", "引擎", "网关", "中间件")),
+        ("Metric", ("指标", "度量", "基线", "阈值")),
+        ("Project", ("项目", "工程", "计划书", "路线图")),
+        ("Event", ("会议", "事故", "复盘", "发布", "里程碑")),
+    ]
+
+    # 伪技术框架: "xx理论框架/分析框架" 是概念不是技术 — 排除词须紧贴"框架"前 (判例: 个人知识管理理论框架)
+    _PSEUDO_FRAMEWORK_RE = re.compile(r"(?:理论|分析|概念|认知|思维|评估|评价)框架$")
+
+    # 章节标题模式: "1. xxx" / "四、xxx" / "§N xxx" / "0.1 xxx" — ingest 把标题建成实体的历史垃圾
+    _SECTION_TITLE_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)*[.、\s]|[一二三四五六七八九十]+、|§)")
+
+    def refine_concept_types(self, dry_run: bool = True) -> dict[str, Any]:
+        """泛型 Concept → 元模型子类 (规则道, 后缀模式).
+
+        只动 entity_type (类型细分不改置信/描述); 已是子类的实体不回退;
+        bos:// URI 与纯 ASCII label 不碰 (前者是内部资源标识, 后者 LLM 慢道)。
+        dry-run 默认审签门——26485 Concept 的大手术, 样本先审再 --commit。
+        """
+        stats: dict[str, Any] = {"refined": 0, "by_type": {}, "sample": {}, "dry_run": dry_run}
+        rows = self.conn.execute(
+            "SELECT entity_id, label FROM kos_entities WHERE entity_type='Concept'").fetchall()
+        updates: list[tuple[str, str]] = []
+        for r in rows:
+            label = str(r["label"] or "")
+            if not label or label.startswith("bos://"):
+                continue
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .+/_-]*", label):
+                continue  # 纯 ASCII → LLM 慢道
+            if self._SECTION_TITLE_RE.match(label):
+                continue  # 章节标题实体 (ingest 历史垃圾, 留实体治理轨)
+            for sub, suffixes in self.CONCEPT_REFINE_RULES:
+                if sub == "Technology" and self._PSEUDO_FRAMEWORK_RE.search(label):
+                    continue  # 理论框架类伪技术词
+                if any(label.endswith(suf) for suf in suffixes):
+                    updates.append((sub, str(r["entity_id"])))
+                    stats["by_type"][sub] = stats["by_type"].get(sub, 0) + 1
+                    if len(stats["sample"].setdefault(sub, [])) < 8:
+                        stats["sample"][sub].append(label[:24])
+                    break
+        stats["refined"] = len(updates)
+        if not dry_run and updates:
+            self.conn.executemany(
+                "UPDATE kos_entities SET entity_type=? WHERE entity_id=?", updates)
+            self.conn.commit()
+        return stats
 
     def ensure_metamodel(self) -> dict[str, int]:
         """建元模型表并灌入类型层级/谓词约束 (幂等 INSERT OR REPLACE).
@@ -851,7 +911,15 @@ class AutoBuilder:
 if __name__ == "__main__":
     import sys
 
-    if "--metamodel" in sys.argv:
+    if "--refine-concepts" in sys.argv:
+        # 概念细分 (规则道): 默认 dry-run 审签, --commit 落库
+        import json as _json
+        builder = AutoBuilder()
+        print(_json.dumps(
+            builder.refine_concept_types(dry_run="--commit" not in sys.argv),
+            ensure_ascii=False, indent=2))
+        builder.close()
+    elif "--metamodel" in sys.argv:
         # 元模型初始化: 建表+灌类型层级/谓词约束 (幂等)
         builder = AutoBuilder()
         import json as _json

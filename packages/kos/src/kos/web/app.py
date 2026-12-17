@@ -1513,8 +1513,20 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
             pred_global_auto = [(str(r[0]), int(r[1])) for r in conn.execute(
                 "SELECT relation_type, COUNT(*) FROM kos_relations "
                 "WHERE source!='global-relations.md' GROUP BY relation_type ORDER BY 2 DESC, 1 LIMIT 6").fetchall()]
+        # 类型层级 (元模型注册表): meta 色是维度色 (表分组), 非状态色
+        try:
+            type_meta = [
+                {"type": str(r[0]), "parent": str(r[1] or ""), "display": str(r[2] or r[0]),
+                 "color": str(r[3] or "var(--ink3)"), "count": int(r[4] or 0)}
+                for r in conn.execute(
+                    "SELECT m.type, m.parent, m.display_name, m.color, "
+                    "(SELECT COUNT(*) FROM kos_entities e WHERE e.entity_type = m.type) "
+                    "FROM kos_entity_type_meta m").fetchall()]
+        except Exception:
+            type_meta = []  # 元模型未初始化 → 降级不渲染
     except Exception:
         entities, relations, type_counts, zone_counts, total_matched = [], [], [], [], 0
+        type_meta = []
     finally:
         if conn is not None:
             conn.close()
@@ -1582,7 +1594,8 @@ async def graph_page(q: str = "", type: str = "", zone: str = "", limit: int = 1
     ctx = {"entities": entities, "q": q, "svg": "".join(svg), "type": type, "zone": zone,
            "limit": max(20, min(limit, 300)), "ssot": int(ssot), "type_counts": type_counts, "zone_counts": zone_counts,
            "pred_global_ssot": pred_global_ssot, "pred_global_auto": pred_global_auto,
-           "total_matched": total_matched, "pred_legend": pred_legend}
+           "total_matched": total_matched, "pred_legend": pred_legend,
+           "type_meta": type_meta}
     return render("graph", **ctx)
 
 
@@ -2193,6 +2206,35 @@ def _render_graph(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield (f'<span style="font-size:10.5px;color:var(--ink-soft,#8a8175)">'
                f'<span class="dot" style="background:var(--seal)"></span>SSOT 确认级 · '
                f'<span class="dot" style="background:var(--ink3)"></span>共现派生 · 条长∝log₁₀(计数)</span>')
+        yield "</div>"
+    # 类型层级卡 (元模型): 根类型 + 缩进子类, meta 色渲染
+    tm = ctx.get("type_meta", [])
+    if tm:
+        import math as _m
+        kids: dict[str, list[dict[str, Any]]] = {}
+        for m in tm:
+            if m["parent"]:
+                kids.setdefault(m["parent"], []).append(m)
+        roots = [m for m in tm if not m["parent"]]
+        roots.sort(key=lambda m: (-m["count"], m["type"]))
+        _maxlog_t = max((_m.log10(m["count"]) + 1 for m in tm if m["count"] > 0), default=1)
+        yield '<div class="pred-legend" style="margin-top:2px;flex-direction:column;align-items:stretch;gap:3px">'
+        yield '<span style="font-size:10.5px;color:var(--ink-soft,#8a8175)">🗂️ 类型层级（元模型注册表）· 条长∝log₁₀(计数)</span>'
+        for r in roots[:8]:
+            def _trow(m: dict[str, Any], indent: bool = False) -> str:  # noqa: C901
+                w = ((_m.log10(m["count"]) + 1) / _maxlog_t * 100) if m["count"] > 0 else 2
+                pad = "padding-left:14px;" if indent else ""
+                return (f'<span style="display:flex;align-items:center;gap:8px;font-size:11.5px;{pad}">'
+                        f'<span style="width:118px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
+                        f'<span class="dot" style="background:{m["color"]}"></span>{escape(m["display"])}</span>'
+                        f'<span style="flex:1;height:9px;border-radius:2px;background:var(--well,#efe9de);'
+                        f'overflow:hidden"><span style="display:block;height:100%;width:{w:.0f}%;'
+                        f'background:{m["color"]};opacity:{0.75 if indent else 0.9}"></span></span>'
+                        f'<span style="width:44px;text-align:right;font-variant-numeric:tabular-nums;'
+                        f'color:var(--ink2)">{m["count"]}</span></span>')
+            yield _trow(r)
+            for k in sorted(kids.get(r["type"], []), key=lambda m: (-m["count"], m["type"]))[:5]:
+                yield _trow(k, indent=True)
         yield "</div>"
     type_order = ["Person", "Organization", "Project", "Concept", "Event", "Document"]
     icons = {"Person": "👤", "Organization": "🏢", "Project": "📋", "Concept": "💡", "Event": "📅", "Document": "📄"}
