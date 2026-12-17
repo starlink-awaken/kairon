@@ -311,7 +311,7 @@ curl --noproxy '*' "http://127.0.0.1:8766/api/v1/clusters?q=知识&limit=5"
 {
   "status": "ok",
   "workspace": {"name": "kos-default", "zones": 4},
-  "database": {"path": "/Users/<user>/.kos/kos-index.sqlite", "reachable": true}
+  "database": {"path": "~/.kos/kos-index.sqlite", "reachable": true}
 }
 ```
 
