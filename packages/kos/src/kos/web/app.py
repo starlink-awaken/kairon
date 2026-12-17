@@ -912,10 +912,12 @@ def _render_entity(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
             line = line.strip()
             if not line:
                 continue
-            # 实体引用可点 (markdown 链接 → /entity)
+            # escape 先行 (desc 可含文档抽取内容——原文直传是注入面) 再套
+            # 实体引用链接 + 行内 markdown (粗体/码/http 链接)
+            line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             line = re.sub(r"\[person-(\w+)\]\(#person-\w+\)", r'<a href="/entity/P:\1">P:\1</a>', line)
             line = re.sub(r"\[org-(\w+)\]\(#org-\w+\)", r'<a href="/entity/O:\1">O:\1</a>', line)
-            yield f'<p style="margin:4px 0">{line}</p>'
+            yield f'<p style="margin:4px 0">{_md_inline(line)}</p>'
         yield "</div>"
     yield "</div></div>"
 
