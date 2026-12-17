@@ -1117,6 +1117,111 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
 _KIND_BG = {"KnowledgeCard": "var(--indigo)", "RawDocument": "var(--teal)", "note": "var(--amber)"}
 
 
+def _md_inline(text: str) -> str:
+    """行内 markdown: 输入须已 escape; **粗**/`码`/[字](http…) 只放行 http(s)."""
+    out = re.sub(r"\*\*([^*]{1,120})\*\*", r"<b>\1</b>", text)
+    out = re.sub(r"`([^`\n]{1,160})`",
+                 r'<code style="font-family:var(--mono);font-size:11.5px;background:var(--well);'
+                 r'padding:1px 5px;border-radius:2px">\1</code>', out)
+    def _link(m: "re.Match[str]") -> str:
+        t, u = m.group(1), m.group(2)
+        if re.match(r"^https?://", u):
+            return f'<a href="{u}" class="rel-link" target="_blank" rel="noopener">{t}</a>'
+        return m.group(0)
+    out = re.sub(r"\[([^\]\n]{1,80})\]\(([^)\n]{1,200})\)", _link, out)
+    return out
+
+
+def _md_render(body: str, sec_titles: list[str] | None = None) -> str:
+    """轻量 markdown 结构渲染 (服务端零 JS, 全输入先 escape 再套样式).
+
+    支持 ##/### 分节头 (sec_titles 提供时挂 id=sec-N 供目录锚) · -/* 列表 ·
+    > 引用块 · | 表格 | · ``` 围栏代码块 · --- 分隔线; 行内走 _md_inline.
+    """
+    sec_idx = {t: i for i, t in enumerate(sec_titles or [])}
+    parts: list[str] = []
+    seen: set[int] = set()
+    in_code = False
+    list_open = False
+    table_buf: list[str] = []
+
+    def _close_list() -> None:
+        nonlocal list_open
+        if list_open:
+            parts.append("</ul>")
+            list_open = False
+
+    def _flush_table() -> None:
+        nonlocal table_buf
+        if not table_buf:
+            return
+        rows = [r for r in table_buf if not re.match(r"^\s*\|?[\s:|-]+\|?\s*$", r)]
+        parsed = [[c.strip() for c in r.strip().strip("|").split("|")] for r in rows]
+        if parsed:
+            head, rest = parsed[0], parsed[1:]
+            def _cell(c: str) -> str:
+                e = c.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                return _md_inline(e)
+            h = "".join(f"<th>{_cell(c)}</th>" for c in head)
+            b = "".join("<tr>" + "".join(f"<td>{_cell(c)}</td>" for c in r) + "</tr>" for r in rest)
+            parts.append(f'<table class="paper-table" style="margin:10px 0"><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table>')
+        table_buf = []
+
+    for ln in body.splitlines():
+        raw = ln.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        if ln.startswith("```"):
+            _close_list(); _flush_table()
+            parts.append("</pre>" if in_code else '<pre class="code">')
+            in_code = not in_code
+            continue
+        if in_code:
+            parts.append(raw + "\n")
+            continue
+        m = re.match(r"^(#{2,3})\s+(.{1,80})", ln)
+        if m:
+            _close_list(); _flush_table()
+            t = m.group(2).strip()
+            i = sec_idx.get(t, -1)
+            hid = f' id="sec-{i}"' if i >= 0 and i not in seen else ""
+            if i >= 0:
+                seen.add(i)
+            lvl = "15px" if m.group(1) == "##" else "13.5px"
+            parts.append(f'<div{hid} style="font-family:var(--serif);font-weight:700;font-size:{lvl};'
+                         f'margin:18px 0 6px;color:var(--ink);border-bottom:1px solid var(--edge);'
+                         f'padding-bottom:4px">{_md_inline(raw[m.start(2):m.end(2)])}</div>')
+            continue
+        if re.match(r"^\s*(-{3,}|\*{3,})\s*$", ln):
+            _close_list(); _flush_table()
+            parts.append('<hr style="border:none;border-top:1px dashed var(--edge);margin:14px 0">')
+            continue
+        if re.match(r"^\s*[-*]\s+", ln):
+            _flush_table()
+            if not list_open:
+                parts.append('<ul style="margin:6px 0 6px 18px;padding:0">')
+                list_open = True
+            parts.append(f'<li style="margin:3px 0">{_md_inline(re.sub(r"^\s*[-*]\s+", "", ln))}</li>')
+            continue
+        if re.match(r"^\s*>\s?", ln):
+            _close_list(); _flush_table()
+            parts.append(f'<blockquote style="margin:8px 0;padding:6px 12px;border-left:3px solid var(--amber);'
+                         f'background:var(--well);font-size:12.5px;color:var(--ink2)">'
+                         f'{_md_inline(re.sub(r"^\s*>\s?", "", ln))}</blockquote>')
+            continue
+        if ln.lstrip().startswith("|") and ln.count("|") >= 2:
+            _close_list()
+            table_buf.append(ln)
+            continue
+        _close_list(); _flush_table()
+        if ln.strip():
+            parts.append(f'<p style="margin:7px 0">{_md_inline(raw)}</p>')
+        else:
+            parts.append('<div style="height:8px"></div>')
+    _close_list(); _flush_table()
+    if in_code:
+        parts.append("</pre>")
+    return "".join(parts)
+
+
 def _render_docs(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     """文档索引页 — kind 筛选 / 标题关键词 / 分页, 零 JS (对齐 /entities 模式)."""
     kinds = ctx.get("kinds", [])
@@ -1897,25 +2002,9 @@ async def doc_page(doc_id: str) -> Any:
                 f'<span style="color:{tbg};font-family:var(--mono);font-size:10.5px">{escape(typ.get(tg, ""))}</span> '
                 f'<a href="/entity/{quote(tg, safe="")}" class="rel-link">{escape(lbl.get(tg, tg))}</a></div>')
     out.append(toc_html)
-    _sec_map = {t: i for i, (_, t) in enumerate(sections)}
-    _body_parts: list[str] = []
-    _sec_seen: set[int] = set()
-    for ln in body.splitlines():
-        m = re.match(r"^(#{2,3})\s+(.{1,60})", ln)
-        if m:
-            _t = m.group(2).strip()
-            _idx = _sec_map.get(_t, -1)
-            if _idx >= 0 and _idx not in _sec_seen:
-                _sec_seen.add(_idx)
-                _esc = _t.replace("&", "&amp;").replace("<", "&lt;")
-                _body_parts.append(
-                    f'<div id="sec-{_idx}" style="font-family:var(--serif);font-weight:700;'
-                    f'font-size:14.5px;margin:18px 0 6px;color:var(--ink)">{_esc}</div>')
-                continue
-        _body_parts.append(
-            '<div style="min-height:1em">' + ln.replace("&", "&amp;").replace("<", "&lt;") + "</div>")
+    # 全结构 markdown 渲染 (列表/引用/表格/代码块/行内 粗体·码·链接, 零 JS)
     out.append('<div class="card" style="font-size:13px;line-height:1.7;color:var(--ink)">'
-               + "".join(_body_parts) + "</div>")
+               + _md_render(body, [t for _, t in sections]) + "</div>")
     return HTMLResponse(render_raw("📄 " + yield_title, "".join(out)))
 
 

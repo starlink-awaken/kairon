@@ -838,3 +838,32 @@ def test_docs_index_page(monkeypatch, tmp_path: Path):
 
     r_none = client.get("/doc", params={"q": "不存在的词"})
     assert "没有匹配的文档" in r_none.text
+
+
+def test_doc_page_markdown_structures(monkeypatch, tmp_path: Path):
+    """doc 详情页 markdown 结构渲染: 列表/表格/引用/代码块/行内/链接白名单."""
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    _init_full_db(tmp_path / "kos-index.sqlite")
+    body = ("## 甲节\n- 项一 **粗体**\n- 项二 `code`\n\n"
+            "| a | b |\n|---|---|\n| 1 | 2 |\n"
+            "> 引用一行\n\n"
+            "```python\nprint(1)\n```\n"
+            "[外链](https://example.com) 与 [坏链](javascript:alert(1))\n"
+            "<script>alert(1)</script>")
+    conn = sqlite3.connect(str(tmp_path / "kos-index.sqlite"))
+    conn.execute(
+        "INSERT INTO documents (doc_id, title, zone, updated_at, body) VALUES "
+        "('doc-md', '渲染卡', 'personal', '2026-12-17T11:00:00', ?)", (body,))
+    conn.commit()
+    conn.close()
+    client = TestClient(web_app.app)
+    r = client.get("/doc/doc-md")
+    assert r.status_code == 200
+    h = r.text
+    assert "<li" in h and "<b>粗体</b>" in h          # 列表 + 粗体
+    assert "<table" in h and "<th>a</th>" in h        # 表格
+    assert "blockquote" in h                          # 引用
+    assert '<pre class="code">' in h                  # 围栏代码块
+    assert 'href="https://example.com"' in h          # http(s) 链接放行
+    assert 'href="javascript' not in h               # 非 http(s) 不进 href (文本可留)
+    assert "<script>alert" not in h and "&lt;script&gt;" in h  # XSS 转义
