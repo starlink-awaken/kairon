@@ -586,6 +586,12 @@ def _zone_bg(z: str, i: int = 0) -> str:
     return _ZONE_BG.get(z, ["var(--plum)", "var(--teal)", "var(--ink2)"][i % 3])
 
 
+def _jump_form(path: str, hiddens: str) -> str:
+    return ('<form method="get" action="' + path + '" style="display:flex;gap:4px;align-items:center;margin:0">' + hiddens
+            + '<input type="number" name="page" min="1" style="width:64px;font-size:12px;padding:2px 4px" value="" placeholder="页" aria-label="跳转到页">'
+            + '<button type="submit" style="font-size:12px;padding:2px 8px">跳</button></form>')
+
+
 def _spark_path(vals: list, w: int, h: int) -> str:  # type: ignore[no-untyped-def]
     """时序折线 SVG path (归一化, 上下 2px 边距; 峰值拉满防平线)."""
     if not vals:
@@ -1154,6 +1160,7 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         label = str(r.get("label", "") or eid)
         etype = str(r.get("entity_type", "") or "Concept")
         desc = str(r.get("description", "") or "")
+        desc = re.split(r"\s*[—-]\s*canonical at\s", desc)[0]  # 机器后缀不进卡
         conf = float(r.get("confidence", 0) or 0)
         bg = _ENTITY_TYPE_BG.get(etype, "var(--ink2)")
         yield (
@@ -1179,6 +1186,13 @@ def _render_entities(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield f'<span class="count-note">第 {page} / {pages} 页 · 每页 {per}</span>'
         if page < pages:
             yield f'<a href="{base}&page={page + 1}">下一页 →</a>'
+        hh = ""
+        if cur_type:
+            hh += f'<input type="hidden" name="type" value="{escape(cur_type)}">'
+        hh += f'<input type="hidden" name="linked" value="{escape(linked)}">'
+        if q:
+            hh += f'<input type="hidden" name="q" value="{escape(q)}">'
+        yield _jump_form("/entities", hh)
         yield "</div>"
 
 
@@ -1359,6 +1373,12 @@ def _render_docs(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield f'<span class="count-note">第 {page} / {pages} 页 · 每页 {per}</span>'
         if page < pages:
             yield f'<a href="{base}&page={page + 1}">下一页 →</a>'
+        hh = ""
+        if cur_kind:
+            hh += f'<input type="hidden" name="kind" value="{escape(cur_kind)}">'
+        if q:
+            hh += f'<input type="hidden" name="q" value="{escape(q)}">'
+        yield _jump_form("/doc", hh)
         yield "</div>"
 
 
