@@ -9,7 +9,6 @@ Usage:
     related = features.related("数字化平台", limit=5)
 """
 
-from kos.tokenize import fts_query  # 全文检索式统一分词
 import json
 import os
 import sqlite3
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from kos.config import get_artifact_path
+from kos.tokenize import fts_query  # 全文检索式统一分词
 
 
 class SearchFeatures:
@@ -52,15 +52,20 @@ class SearchFeatures:
         seen = set()
 
         # 1. Entity labels matching the prefix
+        # J27: 章节标题段垃圾门 — 「0. 判」「四、」类历史 ingest 标题实体不进联想
+        import re as _re
+        _sec_re = _re.compile(r"^(?:[0-9]+(?:\.[0-9]+)*[.、\s]|[一二三四五六七八九十]+、|§)")
         try:
             entity_rows = conn.execute(
                 """SELECT label, entity_type FROM kos_entities
                    WHERE label LIKE ? OR label LIKE ?
                    ORDER BY entity_type, label LIMIT ?""",
-                (f"{prefix}%", f"% {prefix}%", limit),
+                (f"{prefix}%", f"% {prefix}%", limit * 3),
             ).fetchall()
             for row in entity_rows:
                 label = row["label"]
+                if _sec_re.match(label):
+                    continue
                 if label.lower() not in seen:
                     suggestions.append(
                         {
