@@ -2494,8 +2494,11 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     yield "</ul></section></aside></div>"
 
 
+_CTX_SEC_TYPE = {"entity": "实体", "doc": "文档", "relation": "关系", "error": "错误"}
+
+
 def _render_context(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
-    q, budget = ctx.get("q", ""), ctx.get("budget", 2000)
+    q, budget = ctx.get("q", ""), int(ctx.get("budget", 2000) or 2000)
     sections, mode = ctx.get("sections", []), ctx.get("mode", "")
     yield "<h1>🧱 上下文工厂</h1>"
     yield '<p class="count-note">输入查询与预算, 预览 ContextEngine 组装的 LLM 上下文</p>'
@@ -2503,14 +2506,39 @@ def _render_context(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     yield f'<input name="q" value="{escape(q)}" placeholder="查询…" autofocus style="flex:3">'
     yield f'<input name="budget" type="number" value="{budget}" min="200" max="8000" style="flex:1">'
     yield '<button type="submit">组装</button></div></form>'
-    if q:
-        yield f'<p class="count-note">模式: {escape(mode or "—")} · {len(sections)} 段</p>'
-        for sec in sections:
-            t = sec.get("type", "?")
-            tokens = sec.get("tokens", 0)
-            content = str(sec.get("content", ""))[:1200].replace("<", "&lt;")
-            yield f'<div class="card"><h2 style="margin:0 0 6px;font-size:15px">{t} <span class="tag">{tokens} tokens</span></h2><pre class="body-text">{content}</pre></div>'
-
+    if not q:
+        # 空态: 示例查询芯片 (库内真实主题)
+        yield '<div class="card"><h2 style="margin-top:0">试着组一段</h2>'
+        yield '<div style="display:flex;flex-wrap:wrap;gap:6px">'
+        for ex in ("判例", "白皮书", "kos 部署", "SSOT 映射", "检索质量"):
+            yield f'<a class="chip" href="/context?q={quote(ex)}">{escape(ex)}</a>'
+        yield "</div>"
+        yield ('<p class="count-note" style="margin-top:10px">上下文工厂把检索命中按 token 预算裁剪成 '
+               'LLM 可直接消费的段——调试 RAG 注入、评估信息密度时用。</p></div>')
+        return
+    total = sum(int(s_.get("tokens", 0) or 0) for s_ in sections)
+    pct = min(100, round(total / max(1, budget) * 100))
+    yield f'<p class="count-note">模式: {escape(mode or "—")} · {len(sections)} 段</p>'
+    # 预算刻度条: 总消耗 vs 预算 (满格 amber)
+    bar_c = "var(--amber)" if pct >= 100 else "var(--indigo)"
+    yield (f'<div class="card" style="padding:10px 14px"><div style="display:flex;'
+           f'justify-content:space-between;font-size:12px;margin-bottom:4px">'
+           f'<span>Σ {total} tokens</span><span style="color:var(--ink3)">预算 {budget}</span></div>'
+           f'<div style="height:6px;background:var(--paper);border:1px solid var(--edge);border-radius:3px">'
+           f'<div style="height:100%;width:{pct}%;background:{bar_c};border-radius:2px"></div></div></div>')
+    for sec in sections:
+        t_zh = _CTX_SEC_TYPE.get(str(sec.get("type", "?")), str(sec.get("type", "?")))
+        tokens = sec.get("tokens", 0)
+        content = str(sec.get("content", ""))[:1200].replace("<", "&lt;")
+        yield (f'<div class="card"><h2 style="margin:0 0 6px;font-size:15px">{escape(t_zh)} '
+               f'<span class="tag">{tokens} tokens</span></h2><pre class="body-text">{content}</pre></div>')
+    # 复制面: 全文拼接 textarea (浏览器原生全选复制, 零 JS)
+    full = "\n\n".join(str(s_.get("content", "")) for s_ in sections)
+    yield ('<details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px">'
+           '📋 复制完整上下文 (全选复制)</summary>'
+           f'<textarea readonly style="width:100%;height:180px;margin-top:8px;font-family:var(--mono);'
+           f'font-size:11.5px;padding:10px;border:1px solid var(--edge);border-radius:3px;'
+           f'background:var(--paper)">{escape(full)}</textarea></details>')
 
 def _render_about(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
     api_rows = ctx.get("api_rows", [])
