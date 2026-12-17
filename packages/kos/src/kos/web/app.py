@@ -1780,7 +1780,7 @@ async def context_page(q: str = "", budget: int = 2000) -> Any:
     if q:
         try:
             from kos.context_engine import ContextEngine
-            out = ContextEngine().build_context(q, budget=budget)
+            out = ContextEngine().build_context(q, max_tokens=budget)
             sections = out.get("sections", [])
             mode = out.get("mode", "")
         except Exception as e:  # noqa: BLE001
