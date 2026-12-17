@@ -145,12 +145,12 @@ def _island_db(tmp_path):
                                       PRIMARY KEY (entity_id, doc_id));
     """)
     conn.executemany("INSERT INTO documents VALUES (?,?,?,?,?,?)", [
-        ("d1", "夏维桢 教育总纲", "孩子 教育 的 长期 规划 与 执行 , 孩子 教育 是 家庭 重心", "note", "family", "20261216000000"),
+        ("d1", "Principal 教育总纲", "孩子 教育 的 长期 规划 与 执行 , 孩子 教育 是 家庭 重心", "note", "family", "20261216000000"),
         ("d2", "0-2 岁 执行 手册", "孩子 教育 的 日常 安排", "note", "family", "20261216000000"),
         ("d3", "教育 阅读 清单", "孩子 教育 与 阅读", "note", "family", "20261216000000"),
     ])
     # fts 触发器式手动同步: 直接插 fts
-    conn.execute("INSERT INTO documents_fts VALUES ('d1', '夏维桢 教育总纲', '孩子 教育 的 长期 规划 与 执行 , 孩子 教育 是 家庭 重心')")
+    conn.execute("INSERT INTO documents_fts VALUES ('d1', 'Principal 教育总纲', '孩子 教育 的 长期 规划 与 执行 , 孩子 教育 是 家庭 重心')")
     conn.execute("INSERT INTO documents_fts VALUES ('d2', '0-2 岁 执行 手册', '孩子 教育 的 日常 安排')")
     conn.execute("INSERT INTO documents_fts VALUES ('d3', '教育 阅读 清单', '孩子 教育 与 阅读')")
     conn.execute("INSERT INTO kos_entities VALUES ('C:孩子教育', 'Concept', '孩子教育', 0.9)")
