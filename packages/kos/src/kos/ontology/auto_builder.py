@@ -267,6 +267,31 @@ class AutoBuilder:
         )
         self.conn.commit()
 
+    # ── 抽取入池垃圾门 (2026-12-18 治本, 判例 J28) ─────────
+    # LLM 慢道全量批坐实: 1693 条垃圾实体全部出生自 Pattern1/2 的 title/heading 抽取
+    # (URI 残片/模板占位符/构建产物名/章节编号标题)。此门在"建实体之前"拦截,
+    # 与 refine_concept_types 的 _SECTION_TITLE_RE (建后不细分) 分工: 门在池前, 细分在池后。
+    _EXTRACT_DENY_RE = re.compile(
+        r"://"                          # URI scheme (bos:// http:// 等)
+        r"|\{+[^}]*\}+"                 # 模板占位符 {APP_NAME}/{{xxx}}
+        r"|^(?:§|[0-9]+(?:\.[0-9]+)*[.、\s]?|[一二三四五六七八九十]+、)"  # 章节/编号标题
+    )
+    _EXTRACT_DENY_EXACT = frozenset({
+        "package-lock", "package.json", "migrations", "node_modules",
+        "tsconfig.json", "webpack.config.js", ".gitignore", "dist", "build",
+        "requirements.txt", "pyproject.toml", "setup.py", "makefile",
+    })
+
+    @classmethod
+    def _is_extraction_garbage(cls, label: str) -> bool:
+        """入池垃圾门: URI/占位符/章节编号/构建产物名 → 不建实体."""
+        s = label.strip().lower()
+        return (
+            "://" in label
+            or bool(cls._EXTRACT_DENY_RE.search(label))
+            or s in cls._EXTRACT_DENY_EXACT
+        )
+
     def _extract_entities(self, doc: sqlite3.Row) -> list[dict]:  # type: ignore[reportUndefinedVariable]
         """从文档中提取实体（规则+模式）。"""
         entities = []
@@ -274,7 +299,7 @@ class AutoBuilder:
 
         # Pattern 1: Title-based (proper nouns)
         title = doc["title"] or ""
-        if title and not title.startswith("["):
+        if title and not title.startswith("[") and not self._is_extraction_garbage(title):
             entity_id = f"C:{title[:50].replace(' ', '_')}"
             entities.append(
                 {
@@ -290,7 +315,7 @@ class AutoBuilder:
         # Pattern 2: Section headers (## Entity Name)
         for m in re.finditer(r"^##\s+(.+)$", body, re.MULTILINE):
             heading = m.group(1).strip()
-            if 2 <= len(heading) <= 50:
+            if 2 <= len(heading) <= 50 and not self._is_extraction_garbage(heading):
                 entity_id = f"C:{heading[:50].replace(' ', '_')}"
                 entities.append(
                     {

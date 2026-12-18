@@ -79,3 +79,53 @@ def test_commit_writes_and_is_idempotent(tmp_path):  # type: ignore[no-untyped-d
         assert stats2["refined"] == 0
     finally:
         b.close()
+
+
+def test_extraction_garbage_gate(tmp_path):
+    """入池垃圾门 (J28 治本): URI/占位符/章节编号/构建产物名不建实体."""
+    b = AutoBuilder(db_path=_make_db(tmp_path))
+    try:
+        is_garbage = b._is_extraction_garbage
+        # URI / 占位符 / 章节编号 / 构建产物 — 慢道全量批 1693 条垃圾的模式归纳
+        assert is_garbage("bos://persona/sharedbrain-bridge/recall")
+        assert is_garbage("http://example.com/api")
+        assert is_garbage("QA Report: {APP_NAME}")
+        assert is_garbage("部署配置 {{ENV}}")
+        assert is_garbage("§ 3 运维口径")
+        assert is_garbage("0.1 背景")
+        assert is_garbage("一、总体思路")
+        assert is_garbage("12、附录")
+        assert is_garbage("package-lock")
+        assert is_garbage("Migrations")
+        # 正常概念照建 (防误伤)
+        assert not is_garbage("知识管理系统")
+        assert not is_garbage("Tailscale 组网")
+        assert not is_garbage("检索质量基线")
+        assert not is_garbage("FastAPI")
+    finally:
+        b.close()
+
+
+def test_extract_entities_blocks_garbage_headings(tmp_path):
+    """端到端: 垃圾 heading 不进抽取结果."""
+    b = AutoBuilder(db_path=_make_db(tmp_path))
+    try:
+        doc = {
+            "doc_id": "d-gate-1",
+            "title": "正经标题文档",
+            "body": (
+                "## bos://memory/kos/search\n段落正文。\n"
+                "## package-lock\n另一段。\n"
+                "## 一、章节编号标题\n正文。\n"
+                "## 真概念小节\n正文。\n"
+            ),
+        }
+        ents = b._extract_entities(doc)
+        labels = {e["label"] for e in ents}
+        assert "bos://memory/kos/search" not in labels
+        assert "package-lock" not in labels
+        assert "一、章节编号标题" not in labels
+        assert "真概念小节" in labels
+        assert "正经标题文档" in labels  # 正常 title 照建
+    finally:
+        b.close()
