@@ -457,7 +457,41 @@ class HybridSearchEngine:
         # 同分按 doc_id 定序 — 语义臂近邻常出现同分 (向量距离并列), 不定序会让
         # 同一查询在不同入口/不同轮次返回不同序列 (T06 实测 CS-02 重放漂移).
         ranked = sorted(scores.items(), key=lambda x: (-x[1], x[0]))
-        return [{**docs[doc_id], "_rrf_score": round(score, 4)} for doc_id, score in ranked]
+        out = [{**docs[doc_id], "_rrf_score": round(score, 4)} for doc_id, score in ranked]
+        self._apply_quality_factors(out)
+        return out
+
+    def _apply_quality_factors(self, fused: list[dict]) -> None:
+        """QAS-v1 体系质量降权 (2026-12-18): 低质量体系乘性降相关性, 只降不剔.
+
+        qf ∈ [0.5,1.0] 来自 kos_quality_system 快照; 缺表/缺行 → 1.0 (失败安全向下).
+        乘在 RRF 分上, 基础相关性分差大的结果不受 tier 影响 (防劣币驱逐良币).
+        """
+        if not fused:
+            return
+        try:
+            from kos.quality import doc_system, load_quality_factors
+        except Exception:
+            return
+        qf_map = getattr(self, "_qf_cache", None)
+        if qf_map is None:
+            qf_map = self._qf_cache = load_quality_factors(self.conn)
+        if not qf_map:
+            return
+        doc_ids = [d["doc_id"] for d in fused if "doc_id" in d]
+        if not doc_ids:
+            return
+        ph = ",".join("?" * len(doc_ids))
+        doc2sys = {
+            r[0]: doc_system(r[1]) for r in self.conn.execute(
+                f"SELECT doc_id, metadata_json FROM documents WHERE doc_id IN ({ph})", doc_ids
+            ).fetchall()
+        }
+        for d in fused:
+            qf = qf_map.get(doc2sys.get(d.get("doc_id", ""), "(散件)"), 1.0)
+            if qf < 1.0 and "_rrf_score" in d:
+                d["_rrf_score"] = round(d["_rrf_score"] * qf, 4)
+        fused.sort(key=lambda d: (-d.get("_rrf_score", 0), d.get("doc_id", "")))
 
     # ── 结果后处理 ──────────────────────────────────────────
 

@@ -733,6 +733,9 @@ def main() -> None:
     # ingest
     p_rebuild = sub.add_parser("rebuild-fts", help="Rebuild full-text index from stored documents (unified CJK tokenization)")
     p_rebuild.add_argument("--dry-run", action="store_true", help="Only report counts")
+    p_quality = sub.add_parser("quality", help="体系质量评估 (QAS-v1): 五维打分 + 检索降权快照")
+    p_quality.add_argument("--report", action="store_true", help="只读报告 (不写快照表)")
+    p_quality.add_argument("--json", action="store_true", help="JSON 机器面输出")
     p_ingest = sub.add_parser("ingest", help="Scan a directory and index Markdown/JSON/TXT files")
     p_ingest.add_argument("path", nargs="?", default=None, help="Directory to scan (agora stdin 模式下由 envelope kwargs 提供; --files 模式下可省略)")
     p_ingest.add_argument("--dry-run", action="store_true", help="Scan only; do not write to storage")
@@ -990,6 +993,10 @@ def main() -> None:
         if not result.get("ok"):
             sys.exit(1)
         return
+    elif args.command == "quality":
+        from kos.commands.quality import quality_command
+
+        sys.exit(quality_command(args))
     elif args.command == "ingest":
         from kos.commands.ingest import ingest_command  # type: ignore[import-not-found]
 
