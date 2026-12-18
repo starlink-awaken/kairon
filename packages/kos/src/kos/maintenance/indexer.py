@@ -329,7 +329,7 @@ class IncrementalIndexer:
         stats = {"embedded": 0, "errors": 0}
 
         try:
-            from kos.semantic import _embed_texts_st
+            from kos.semantic import _embed_texts
 
             # 获取需要向量化的文档 (full=回灌全量; 默认=最近增量)
             if full:
@@ -339,7 +339,7 @@ class IncrementalIndexer:
             else:
                 docs = self.conn.execute("""
                     SELECT doc_id, title, body FROM documents
-                    WHERE updated_at >= datetime('now', '-1 hour')
+                    WHERE updated_at >= strftime('%Y%m%d%H%M%S', 'now', '-1 hour')
                     AND body != ''
                     LIMIT 100
                 """).fetchall()
@@ -363,7 +363,7 @@ class IncrementalIndexer:
                 return stats
 
             # 本地嵌入
-            embeddings = _embed_texts_st(all_texts)
+            embeddings = _embed_texts(all_texts, task="document")
 
             # 存储到 LanceDB
             import lancedb
@@ -384,13 +384,18 @@ class IncrementalIndexer:
 
             # 写入 LanceDB. 用 try open/except create 替代 `"x" in db.list_tables()`
             # 判断 — list_tables 返回 ListTablesResponse (非 list), `in` 判断失效
-            # (Pyright L334 警告, 致 "Table already exists" 错). mode=overwrite 清脏状态.
+            # (Pyright L334 警告, 致 "Table already exists" 错).
+            # J32 (2026-12-18): except 分支曾用 mode=overwrite — add 失败
+            # (如守护与手动进程并发) 时把 4.3 万 chunk 全表覆盖成本轮增量,
+            # 生产向量库被摧毁. overwrite 是自杀开关, 只允许"表确实不存在"
+            # 的初次创建; add 失败必须抛错保留原表现场.
             if table_data:
                 try:
                     tbl = db.open_table("kos_documents")
-                    tbl.add(table_data)
                 except Exception:
-                    db.create_table("kos_documents", table_data, mode="overwrite")
+                    tbl = db.create_table("kos_documents", table_data, mode="overwrite")
+                else:
+                    tbl.add(table_data)
 
             stats["embedded"] = len(table_data)
 

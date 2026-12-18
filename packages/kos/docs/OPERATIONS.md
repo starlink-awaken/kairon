@@ -435,3 +435,19 @@ export OMLX_EMBED_MODEL=embed
 - **根因**：WHERE 只按内容模式，没限定起点类型。
 - **处置**：行级备份里有迁移前类型，按备份类型差集 3 分钟纠偏恢复。
 - **预防**：批量 UPDATE 目标集 =「内容模式 × 起点类型」双条件；备份先行（库级 + 行级 JSON）是最后一道保险，任何手术级写前不可省。
+
+### J31 语义臂「满池坍缩到 1」：空字段 × 去重键交互（2026-12-18）
+
+- **现象**：语义检索多数查询只回 1 hit；诊断显示 `semantic_search(limit=30)` 原始返回 30 条满池、距离正常，30 chunks 折叠到 13 文档后进入融合仅剩 1 条。
+- **根因**（三层洋葱）：① 向量行缺 `canonical_path` → 后处理 path 去重把全部空串互为同键，首条占位后其余 12 条全被砍；② 字段回查的触发条件错挂在「title 空」上——title 有值即跳过回查，path 永远补不上；③ `setdefault` 对「键存在但值为空串」不覆盖，兜底形同虚设。
+- **处置**：回查条件扩为「title 或 canonical_path 任一为空」，空串直赋覆盖；path 去重键兜底 `doc:{doc_id}`。三查询全 1→10 hits。
+- **预防**：去重键绝不允许空值参与（空串互为同键是无声坍缩）；字段补齐的触发条件必须覆盖所有消费该字段的下游路径；「XX setdefault 就行」这类兜底要用真实空值用例测过再信。
+
+### J32 增量写入的 overwrite 自杀开关 + 窗口格式错配（2026-12-18）
+
+- **现象**：手动回流任务与 indexer 守护并发跑一轮后，生产向量库 4.3 万 chunk 只剩 222——全表被本轮增量覆盖。
+- **根因**（两雷连锁）：① LanceDB 写入的 `except` 分支用 `mode=overwrite` 兜底——`add` 失败（并发写冲突即触发）时不是报错，而是把整表覆盖成本轮 222 行增量；② 增量窗口 `updated_at >= datetime('now','-1 hour')` 格式错配——库存 `YYYYMMDDHHMMSS` 与 sqlite `YYYY-MM-DD HH:MM:SS` 字符串比较恒真，守护每轮都在嵌 LIMIT 100 截断的任意文档，`add` 频率被放大直至撞并发。
+- **处置**：overwrite 仅限「表不存在」的初次创建（open 失败才 create，add 失败抛错保留现场）；窗口改 `strftime('%Y%m%d%H%M%S','now','-1 hour')` 同格式比较；守护 kickstart 重启吃新代码后全量回灌重建。
+- **预防**：任何「except 里建表/写表」的兜底分支，先问一句「这个分支被触发时原表还在吗」——overwrite/create 是不可逆覆盖，永远不该当错误处理路径；时间窗口比较两侧格式必须实测同型；长跑写入进程与守护并存时，add 的并发失败路径就是数据安全边界。
+- **延伸发现（同日）**：indexer 嵌库走 `_embed_texts_st`（本地 sentence-transformers，512 维），查询端 `semantic_search` 走 `_embed_texts(task="query")` 的 omlx 后端（768 维）——嵌库与查询两条通道维度分裂，indexer 增量嵌的向量查询端永远查不到。修复：indexer 统一走 `_embed_texts(all_texts, task="document")` 与查询同源；重建向量库必须用与查询相同的 embed 通道。
+- **更阴险的第三层**：LanceDB `add` 不校验维度——768 维行能静默 add 进 512 维表，混维表在 search 时才炸（报「no vector column」这类误导性错误）。重建库必须 drop 旧表后由首批 create 定型 schema，绝不往既有表 add 不同来源的向量。

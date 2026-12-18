@@ -172,6 +172,88 @@ def run_quality_recompute() -> dict:
     }
 
 
+def run_knowledge_reflux() -> dict:
+    """知识回流 — 工程产物目录周期索引入 _engineering zone (三通道全建).
+
+    LLM 视角审核 (2026-12-18): 工程产出 (设计文档/SOP/审核报告) 不回流库,
+    LLM 消费者拿不到最新知识 — 时效断层. 本任务把 KOS_REFLUX_DIRS 指定
+    目录经 IncrementalIndexer 摄入 (documents + FTS + 向量三通道; 与
+    indexer 守护进程同一套逻辑, doc_id = sha1(kos::_engineering::rel)
+    稳定幂等, 重复跑只推进 updated).
+
+    实体抽取不在本任务 (auto_builder/evolve 独立周期). 目录列表走
+    KOS_REFLUX_DIRS (冒号分隔, 绝对路径), 未配置则 no-op — 开源仓零硬编码
+    本机路径. 摄入后跑 _update_vector_index 增量窗口; 单文件失败不拖垮
+    整轮.
+    """
+    import os
+
+    dirs = [d for d in os.environ.get("KOS_REFLUX_DIRS", "").split(":") if d.strip()]
+    if not dirs:
+        return {"skipped": "KOS_REFLUX_DIRS 未配置 (no-op)"}
+
+    from kos.maintenance.indexer import IncrementalIndexer
+
+    idx = IncrementalIndexer()
+    # 空库保障: IncrementalIndexer 不建 schema (生产库由历史初始化持有),
+    # 新装 KOS_HOME 首轮 reflux 会 no-such-table — 三表 IF NOT EXISTS 幂等
+    # 兜底, 对已有库零影响 (列序与 maintenance/indexer INSERT 严格一致).
+    idx.conn.executescript("""
+        CREATE TABLE IF NOT EXISTS documents (
+            doc_id TEXT PRIMARY KEY, title TEXT, kind TEXT, zone TEXT, status TEXT,
+            source TEXT, owner TEXT, created_at TEXT, updated_at TEXT, trust_level TEXT,
+            freshness TEXT, review_status TEXT, schema_version TEXT, canonical_path TEXT,
+            source_url TEXT, write_policy TEXT, metadata_json TEXT, body TEXT,
+            file_size INTEGER, file_mtime TEXT);
+        CREATE TABLE IF NOT EXISTS documents_fts (
+            doc_id TEXT PRIMARY KEY, title TEXT, body TEXT, tags TEXT, canonical_path TEXT);
+        CREATE TABLE IF NOT EXISTS file_fingerprints (
+            canonical_path TEXT PRIMARY KEY, zone TEXT, sha256_hash TEXT, file_size INTEGER,
+            file_mtime TEXT, last_indexed TEXT, absent_since TEXT, file_format TEXT);
+    """)
+    idx.conn.commit()
+    out: dict = {"added": 0, "updated": 0, "unchanged": 0, "errors": 0, "dirs": []}
+    try:
+        for d in dirs:
+            root = Path(d).expanduser().resolve()
+            entry: dict = {"dir": d}
+            if not root.is_dir():
+                entry["error"] = "not_a_directory"
+                out["dirs"].append(entry)
+                continue
+            for fpath in sorted(root.rglob("*.md")):
+                # 隐藏目录跳过 (vault 惯例: .obsidian/.trash/...
+                if any(p.startswith(".") for p in fpath.relative_to(root).parts[:-1]):
+                    continue
+                try:
+                    rel = fpath.relative_to(root).as_posix()
+                    fhash = idx._compute_hash(fpath)
+                    canonical = f"kos::_engineering::{rel}"
+                    existing = idx.conn.execute(
+                        "SELECT sha256_hash FROM file_fingerprints WHERE canonical_path = ?",
+                        (canonical,),
+                    ).fetchone()
+                    fmtime = datetime.fromtimestamp(fpath.stat().st_mtime).strftime("%Y%m%d%H%M%S")
+                    if existing is None:
+                        idx._index_document(fpath, "_engineering", rel, fhash, fmtime)
+                        out["added"] += 1
+                    elif existing["sha256_hash"] != fhash:
+                        idx._update_document(fpath, "_engineering", rel, fhash, fmtime)
+                        out["updated"] += 1
+                    else:
+                        out["unchanged"] += 1
+                except Exception as e:  # 单文件失败不拖垮整轮
+                    out["errors"] += 1
+                    if out["errors"] <= 3:
+                        entry.setdefault("file_errors", []).append(f"{fpath.name}: {e}")
+            out["dirs"].append(entry)
+        vec = idx._update_vector_index()
+        out["vectors"] = vec
+    finally:
+        idx.close()
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="kos cycle tasks")
     ap.add_argument("--subscriptions", action="store_true")
@@ -180,6 +262,7 @@ def main() -> int:
     ap.add_argument("--snapshot", action="store_true")
     ap.add_argument("--drift", action="store_true")
     ap.add_argument("--quality", action="store_true")
+    ap.add_argument("--reflux", action="store_true", help="知识回流: KOS_REFLUX_DIRS 目录周期索引")
     args = ap.parse_args()
     run_all = not (args.subscriptions or args.consensus or args.freshness
                    or args.snapshot or args.drift or args.quality)
@@ -215,6 +298,11 @@ def main() -> int:
             out["quality_recompute"] = run_quality_recompute()
         except Exception as e:
             out["quality_recompute"] = {"error": f"{type(e).__name__}: {e}"}
+    if args.reflux or run_all:
+        try:
+            out["knowledge_reflux"] = run_knowledge_reflux()
+        except Exception as e:
+            out["knowledge_reflux"] = {"error": f"{type(e).__name__}: {e}"}
 
     print(json.dumps(out, ensure_ascii=False, default=str))
     return 0

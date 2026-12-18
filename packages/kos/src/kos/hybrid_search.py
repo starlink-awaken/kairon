@@ -308,16 +308,27 @@ class HybridSearchEngine:
             # 向量行的 title 历史快照部分为空 (2026-12-17 实测 top1 title 空
             # 而库内有值) — 回查 sqlite 补齐; 空 title 同时会让 title 级折叠
             # 失效 (空串互不相等), 补齐后折叠也恢复正常。
-            _missing = [r["doc_id"] for r in results if not (r.get("title") or "").strip()]
+            # J31 (2026-12-18): canonical_path 同病且更毒 — 向量行缺 path 时
+            # _post_process 的 path 去重把全部空串互为同键砍成 1 条
+            # (30 chunks → 21 进 RRF → final 1 hit). 回查条件扩到
+            # path 空, 且空串须直赋 (setdefault 对"键存在值为空"不覆盖)。
+            _missing = [
+                r["doc_id"]
+                for r in results
+                if not (r.get("title") or "").strip()
+                or not (r.get("canonical_path") or "").strip()
+            ]
             if _missing:
-                for did, ttl, kind, zone in self.conn.execute(
-                    f"SELECT doc_id, title, kind, zone FROM documents WHERE doc_id IN "
+                for did, ttl, kind, zone, cpath in self.conn.execute(
+                    f"SELECT doc_id, title, kind, zone, canonical_path FROM documents WHERE doc_id IN "
                     f"({','.join('?' * len(_missing))})", _missing):
                     for r in results:
                         if r["doc_id"] == did:
                             r["title"] = ttl or r.get("title") or ""
                             r.setdefault("kind", kind)
                             r.setdefault("zone", zone)
+                            if not (r.get("canonical_path") or "").strip():
+                                r["canonical_path"] = cpath or ""
             deduped: dict[str, dict] = {}
             seen_titles: set[str] = set()
             for r in results:
@@ -508,9 +519,12 @@ class HybridSearchEngine:
 
         for doc in results:
             path = doc.get("canonical_path", "")
-            if path in seen_paths:
+            # J31: path 补齐失败 (老向量行无 path 且文档已撤) 时兜底按
+            # doc_id 去重 — 空串互为同键会把异文档砍成一条。
+            dedup_key = path if path.strip() else f"doc:{doc.get('doc_id', '')}"
+            if dedup_key in seen_paths:
                 continue
-            seen_paths.add(path)
+            seen_paths.add(dedup_key)
             # 同名系列文档折叠 (快照/README/Changelog 批量生成同名多份):
             # 语义臂已折, 这里兜住 keyword/graph 臂各出一份同名文档的跨臂
             # 重复 (2026-12-16 评估集实测「孩子教育」top10 同名二连)。

@@ -193,3 +193,49 @@ class TestAlertService(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_run_knowledge_reflux_noop_without_env(monkeypatch, tmp_path):
+    """KOS_REFLUX_DIRS 未配置 → no-op skipped, 不建库不炸 (失败安全)."""
+    monkeypatch.delenv("KOS_REFLUX_DIRS", raising=False)
+    monkeypatch.setenv("KOS_HOME", str(tmp_path))
+    from kos.maintenance.cycle_tasks import run_knowledge_reflux
+
+    out = run_knowledge_reflux()
+    assert out.get("skipped"), "未配置应 no-op"
+    assert not out.get("added"), "no-op 不得入库"
+
+
+def test_run_knowledge_reflux_indexes_dir(monkeypatch, tmp_path):
+    """配置目录 → IncrementalIndexer 路线三通道入库 (documents+FTS+fingerprints)."""
+    import sqlite3
+
+    vault = tmp_path / "src"
+    (vault / "sub").mkdir(parents=True)
+    (vault / "a.md").write_text("# 甲工程报告\n内容充实。", encoding="utf-8")
+    (vault / "sub" / "b.md").write_text("# 乙设计文档\n方案细节。", encoding="utf-8")
+    (vault / ".hidden").mkdir()
+    (vault / ".hidden" / "c.md").write_text("# 隐藏垃圾\n", encoding="utf-8")
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("KOS_HOME", str(home))
+    monkeypatch.setenv("KOS_REFLUX_DIRS", str(vault))
+    monkeypatch.setenv("KOS_EMBED_URL", "")  # 向量步禁用 (无 embed 服务)
+    from kos.maintenance.cycle_tasks import run_knowledge_reflux
+
+    out = run_knowledge_reflux()
+    assert out["added"] == 2, f"应入库 2 篇 (隐藏目录跳过), got {out}"
+    assert out.get("unchanged", 0) == 0
+
+    db = sqlite3.connect(str(home / "kos-index.sqlite"))
+    db.row_factory = sqlite3.Row
+    rows = db.execute("SELECT canonical_path, zone FROM documents ORDER BY canonical_path").fetchall()
+    canons = [r["canonical_path"] for r in rows]
+    assert any("sub/b.md" in c for c in canons), f"子目录应入库: {canons}"
+    assert all(r["zone"] == "_engineering" for r in rows)
+    n_fts = db.execute(
+        "SELECT COUNT(*) FROM documents_fts WHERE canonical_path LIKE 'kos::_engineering::%'"
+    ).fetchone()[0]
+    assert n_fts == 2, "FTS 通道应同步"
+    db.close()

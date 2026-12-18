@@ -200,12 +200,21 @@ def _embed_gateway_url() -> str:
     return os.environ.get("KOS_EMBED_URL") or gateway_url()
 
 
+_OMLX_EMBED_BATCH = 32  # 网关单请求上限 (6600+ 条一次发会被 400 拒, 2026-12-18 实测)
+
+
 def _embed_texts_omlx(texts: list[str], task: str = "document") -> list[list[float]]:
     """Embed texts via omlx gateway.
 
     task: 非对称嵌入模型(如 EG2/EmbeddingGemma-2)需要 query/document 前缀区分;
     "document" 是多数网关默认, 不发送以保持对现有后端的字节级兼容。
+    内部自动分批 (_OMLX_EMBED_BATCH): 调用方无需关心网关单请求上限。
     """
+    if len(texts) > _OMLX_EMBED_BATCH:
+        out: list[list[float]] = []
+        for i in range(0, len(texts), _OMLX_EMBED_BATCH):
+            out.extend(_embed_texts_omlx(texts[i:i + _OMLX_EMBED_BATCH], task=task))
+        return out
     # 小批 + 重试: 网关/服务闪断(如 EG2 长跑 MPS 抖动)不该击穿整个构建;
     # RemoteDisconnected 属 http.client.HTTPException, 不在 URLError 体系内, 必须显式捕获。
     import http.client

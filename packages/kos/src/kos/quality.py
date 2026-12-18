@@ -18,6 +18,13 @@ from datetime import UTC, datetime, timezone
 from typing import Any
 
 GRADE_QF = {"A": 1.0, "B": 1.0, "C": 0.9, "D": 0.75, "E": 0.5}
+# 体系级档位否决 (人工 override, 在算分之上): LLM 视角审核 (2026-12-18)
+# 判定 _ocr_text 整体系 OCR 乱码噪声 — context 工厂实测 top chunks 纯噪声
+# ~300 tokens 浪费. 降 C 档 = qf 0.9 检索重排降权 (context 仍可达, 不硬
+# 过滤 — 保留真知识 OCR 文档的可达性). 值: (grade, note).
+_GRADE_OVERRIDES: dict[str, tuple[str, str]] = {
+    "_ocr_text": ("C", "OCR 噪声体系强制降权 (LLM 视角审核)"),
+}
 _DIM_WEIGHTS = {
     "density": 0.15, "structure": 0.15, "connectivity": 0.20,
     "cleanliness": 0.25, "retrievability": 0.10, "freshness": 0.15,
@@ -171,10 +178,16 @@ def compute_quality(conn: sqlite3.Connection, min_docs: int = _MIN_DOCS) -> dict
         }
         score = round(sum(dims[k] * w for k, w in _DIM_WEIGHTS.items()), 1)
         grade = "A" if score >= 85 else "B" if score >= 70 else "C" if score >= 55 else "D" if score >= 40 else "E"
+        override_note = ""
+        if sys_name in _GRADE_OVERRIDES:
+            # 人工否决层: 算分之上的体系级强制降档 (LLM 视角审核判定的
+            # 噪声体系, 算分维度拉不平 — 如 OCR 乱码档信噪比灾难).
+            grade, override_note = _GRADE_OVERRIDES[sys_name]
         systems.append({
             "system": sys_name, "docs": n, "entities": e_total,
             "score": score, "grade": grade, "qf": GRADE_QF[grade],
             "dims": {k: round(v, 1) for k, v in dims.items()},
+            **({"override": override_note} if override_note else {}),
         })
 
     systems.sort(key=lambda s: -s["score"])

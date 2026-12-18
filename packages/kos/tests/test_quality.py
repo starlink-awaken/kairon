@@ -148,3 +148,23 @@ def test_quality_snapshot_fresh_grades(tmp_path):
     qfs = [GRADE_QF[g] for g in ("A", "B", "C", "D", "E")]
     assert qfs == sorted(qfs, reverse=True)
     assert qfs[0] == 1.0 and qfs[-1] == 0.5
+
+
+def test_grade_override_forces_ocr_text_demotion(tmp_path):
+    """_GRADE_OVERRIDES 否决层: _ocr_text 算分再高也强制 C 档 qf 0.9 (LLM 视角审核)."""
+    conn = _mk_db(tmp_path, good_n=8, bad_n=0)
+    try:
+        # goodsys → _ocr_text: 优质数据算高分, 但人工否决层必须压到 C
+        conn.execute(
+            "UPDATE documents SET metadata_json = replace(metadata_json, 'goodsys', '_ocr_text')"
+        )
+        conn.commit()
+        report = compute_quality(conn, min_docs=2)
+        row = [s for s in report["systems"] if s["system"] == "_ocr_text"]
+        assert row, "应评出 _ocr_text 体系"
+        s = row[0]
+        assert s["grade"] == "C", f"算分 {s['score']} 也须被 override 压到 C"
+        assert s["qf"] == GRADE_QF["C"] == 0.9
+        assert "OCR" in s.get("override", ""), "override note 应入快照行"
+    finally:
+        conn.close()
