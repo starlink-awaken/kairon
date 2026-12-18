@@ -733,7 +733,7 @@ def main() -> None:
     # ingest
     p_rebuild = sub.add_parser("rebuild-fts", help="Rebuild full-text index from stored documents (unified CJK tokenization)")
     p_rebuild.add_argument("--dry-run", action="store_true", help="Only report counts")
-    p_quality = sub.add_parser("quality", help="体系质量评估 (QAS-v1): 五维打分 + 检索降权快照")
+    p_quality = sub.add_parser("quality", help="体系质量评估 (QAS-v1): 六维打分 + 检索降权快照")
     p_quality.add_argument("--report", action="store_true", help="只读报告 (不写快照表)")
     p_quality.add_argument("--json", action="store_true", help="JSON 机器面输出")
     p_ingest = sub.add_parser("ingest", help="Scan a directory and index Markdown/JSON/TXT files")
