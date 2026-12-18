@@ -246,6 +246,7 @@ class SearchFeatures:
                    JOIN kos_entities e2 ON ed2.entity_id = e2.entity_id
                    WHERE documents_fts MATCH ?
                      AND ed1.entity_id != ed2.entity_id
+                     AND e2.entity_type != 'Section'
                    GROUP BY e2.entity_id
                    ORDER BY co_count DESC LIMIT ?""",
                 (fts_query(query), limit * 2),

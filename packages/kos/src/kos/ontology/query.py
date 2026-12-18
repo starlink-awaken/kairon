@@ -57,12 +57,13 @@ def card(entity_id: str) -> dict[str, Any]:  # type: ignore[no-untyped-def]
     entity_graph = _entity_graph_2hop(conn, entity_id)
 
     # Enhanced: Related entities (co-occurring in same docs)
+    # Section 章节锚不进联想榜 (LLM 视角审核 2026-12-18: 章节标题霸占共现榜)
     related_entities = conn.execute(
         """SELECT e2.entity_id, e2.label, e2.entity_type, COUNT(*) as shared_docs
            FROM kos_entity_docs ed1
            JOIN kos_entity_docs ed2 ON ed1.doc_id = ed2.doc_id AND ed1.entity_id != ed2.entity_id
            JOIN kos_entities e2 ON ed2.entity_id = e2.entity_id
-           WHERE ed1.entity_id = ?
+           WHERE ed1.entity_id = ? AND e2.entity_type != 'Section'
            GROUP BY e2.entity_id ORDER BY shared_docs DESC LIMIT 10""",
         (entity_id,),
     ).fetchall()
