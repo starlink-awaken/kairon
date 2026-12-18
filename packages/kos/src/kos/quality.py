@@ -12,14 +12,15 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timezone
 from typing import Any
 
 GRADE_QF = {"A": 1.0, "B": 1.0, "C": 0.9, "D": 0.75, "E": 0.5}
 _DIM_WEIGHTS = {
-    "density": 0.15, "structure": 0.20, "connectivity": 0.25,
-    "cleanliness": 0.25, "retrievability": 0.15,
+    "density": 0.15, "structure": 0.15, "connectivity": 0.20,
+    "cleanliness": 0.25, "retrievability": 0.10, "freshness": 0.15,
 }
 _MIN_DOCS = 30  # 低于此数不评卷, 聚入散件
 _HOME_PREFIX_RE = re.compile(r"^/Users/[^/]+/Documents/")
@@ -60,6 +61,27 @@ def _rel_to_median(value: float, median: float, cap: float = 2.0) -> float:
     return 30.0 + 40.0 * ratio
 
 
+_NOW = time.time()
+
+
+def _age_score(updated_at: Any) -> float:
+    """时效分: updated_at (YYYYMMDDHHMMSS) 距今 — 半年内 100, 十年 40, 线性.
+
+    温和曲线 (知识库语义: 老资料仍有效, 时效是信号不是判决); 解析失败给中位 70.
+    """
+    s = str(updated_at or "")
+    try:
+        ts = time.mktime(time.strptime(s[:14], "%Y%m%d%H%M%S"))
+    except ValueError:
+        return 70.0
+    age_days = (_NOW - ts) / 86400
+    if age_days <= 180:
+        return 100.0
+    if age_days >= 3650:
+        return 40.0
+    return 100.0 - (age_days - 180) * (100.0 - 40.0) / (3650 - 180)
+
+
 def _pct_score(good_pct: float) -> float:
     """比例型指标 (越高越好) → 分数: 100%→100, 50%→~62, 0%→20."""
     return 20.0 + 80.0 * (max(0.0, min(good_pct, 1.0)) ** 1.2)
@@ -68,7 +90,7 @@ def _pct_score(good_pct: float) -> float:
 def compute_quality(conn: sqlite3.Connection, min_docs: int = _MIN_DOCS) -> dict[str, Any]:
     """全库评估: 返回 {systems: [...], computed_at, meta} (不落盘). min_docs 测试面注入."""
     docs = conn.execute(
-        "SELECT doc_id, metadata_json, LENGTH(body) AS blen, kind FROM documents"
+        "SELECT doc_id, metadata_json, LENGTH(body) AS blen, kind, updated_at FROM documents"
     ).fetchall()
     doc2sys = {d["doc_id"]: doc_system(d["metadata_json"]) for d in docs}
 
@@ -144,6 +166,7 @@ def compute_quality(conn: sqlite3.Connection, min_docs: int = _MIN_DOCS) -> dict
             "connectivity": 0.5 * _rel_to_median(avg_ents, med_ent) + 0.5 * _pct_score(1 - island_pct),
             "cleanliness": 0.5 * _pct_score(1 - min(resid_pct, 1)) + 0.5 * _pct_score(1 - min(empty_pct, 1)),
             "retrievability": _pct_score(fts_ok),
+            "freshness": sum(_age_score(d["updated_at"]) for d in dlist) / n,
         }
         score = round(sum(dims[k] * w for k, w in _DIM_WEIGHTS.items()), 1)
         grade = "A" if score >= 85 else "B" if score >= 70 else "C" if score >= 55 else "D" if score >= 40 else "E"
