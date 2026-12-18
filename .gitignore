@@ -65,6 +65,9 @@ coverage.xml
 knowledge-health-*.md
 _derivation_logs/
 data/*.db
+# SQLite WAL 边车 (运行时; 与 data/*.db 同类, 由 SQLite 自建)
+*.db-shm
+*.db-wal
 
 # 运行时 SQLite 数据库不入库 (CI 由 init_schema 重建)
 packages/kos/kos-index.sqlite
