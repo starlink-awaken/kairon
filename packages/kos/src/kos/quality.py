@@ -95,7 +95,10 @@ def compute_quality(conn: sqlite3.Connection, min_docs: int = _MIN_DOCS) -> dict
     # 洁净度: 残留章节标题实体 + 空 label 实体 (按体系)
     garbage_resid: Counter = Counter()
     empty_label: Counter = Counter()
-    for eid, label in conn.execute("SELECT entity_id, label FROM kos_entities WHERE entity_id LIKE 'C:%'"):
+    for eid, label, _etype in conn.execute(
+        "SELECT entity_id, label, entity_type FROM kos_entities "
+        "WHERE entity_id LIKE 'C:%' AND entity_type = 'Concept'"
+    ):
         s = ent_sys.get(eid, "(散件)")
         if _SECTION_GARBAGE_RE.match(str(label or "")):
             garbage_resid[s] += 1

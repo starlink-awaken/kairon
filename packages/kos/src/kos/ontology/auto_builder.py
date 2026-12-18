@@ -695,6 +695,7 @@ class AutoBuilder:
         ("Metric", "Concept", "指标", "var(--amber)", "可量化测度的名词"),
         ("system", "", "系统实体", "var(--ink3)", "索引器管道自身实体 (KOS/CARDS 等)"),
         ("location", "", "地点", "var(--moss)", "地理位置/场所 (漂移检查补注册, 判例: 金隅畅和园)"),
+        ("Section", "Document", "章节", "var(--ink3)", "文档章节锚——C: 前缀章节标题实体存量迁移 (治本 A 案, 2026-12-18 呈批批准)"),
     ]
     # 谓词约束: domain/range 为 entity_type; SSOT_ORG_PREDICATES 的结晶
     PREDICATE_META: list[tuple[str, str, str, float, str]] = [
