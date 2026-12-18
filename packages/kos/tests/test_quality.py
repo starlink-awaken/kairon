@@ -32,6 +32,11 @@ def test_doc_system_reads_metadata():
     assert doc_system('{"source_path": "/Users/z/Documents/B/c.md"}') == "B"
     assert doc_system(None) == "(散件)"
     assert doc_system("not-json{") == "(散件)"
+    # 非 Documents 绝对路径也剥 home 前缀 (Workspace/Downloads 类残余)
+    assert doc_system('{"source_path": "/Users/z/Workspace/D/c.md"}') == "Workspace"
+    # reflux 批: relative/source 皆缺 → canonical 的 zone 段兜底
+    assert doc_system("{}", "kos::_engineering::CENTER/x.md") == "_engineering"
+    assert doc_system("{}", "not-kos") == "(散件)"
 
 
 # ── 打分与快照 ──
@@ -44,7 +49,7 @@ def _mk_db(tmp_path, good_n=8, bad_n=8):
         CREATE TABLE documents (doc_id TEXT PRIMARY KEY, title TEXT, body TEXT,
             kind TEXT, zone TEXT, status TEXT, source TEXT, owner TEXT,
             created_at TEXT, updated_at TEXT, trust_level TEXT, freshness TEXT,
-            review_status TEXT, metadata_json TEXT);
+            review_status TEXT, metadata_json TEXT, canonical_path TEXT);
         CREATE TABLE documents_fts (doc_id TEXT PRIMARY KEY, title TEXT, body TEXT, canonical_path TEXT, tags TEXT);
         CREATE TABLE kos_entities (entity_id TEXT PRIMARY KEY, entity_type TEXT, label TEXT);
         CREATE TABLE kos_entity_docs (entity_id TEXT, doc_id TEXT);
@@ -52,20 +57,20 @@ def _mk_db(tmp_path, good_n=8, bad_n=8):
     """)
     for i in range(good_n):
         d, did = "goodsys", f"g{i}"
-        conn.execute("INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (did, f"好文{i}", "这是一篇内容充实的长文档 " * 40, "KnowledgeCard",
                       "z", "s", "o", "x", "t", "t", "w", "a", "p",
-                      f'{{"relative_path": "{d}/f{i}.md", "tags": ["t1","t2"]}}'))
+                      f'{{"relative_path": "{d}/f{i}.md", "tags": ["t1","t2"]}}', f"kos::z::{d}/f{i}.md"))
         conn.execute("INSERT INTO documents_fts VALUES (?,?,?,?,?)",
                      (did, f"好文{i}", "充实 长文档", f"{d}/f{i}.md", "t1 t2"))
         conn.execute("INSERT INTO kos_entities VALUES (?,?,?)", (f"E-g{i}", "Concept", f"概念{i}"))
         conn.execute("INSERT INTO kos_entity_docs VALUES (?,?)", (f"E-g{i}", did))
     for i in range(bad_n):
         d, did = "badsys", f"b{i}"
-        conn.execute("INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        conn.execute("INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (did, f"差文{i}", "短", "RawDocument",
                       "z", "s", "o", "x", "t", "t", "w", "a", "p",
-                      f'{{"relative_path": "{d}/f{i}.md"}}'))
+                      f'{{"relative_path": "{d}/f{i}.md"}}', f"kos::z::{d}/f{i}.md"))
         conn.execute("INSERT INTO kos_entities VALUES (?,?,?)", (f"C:x{i}", "Concept", f"§ {i} 标题"))
         conn.execute("INSERT INTO kos_entity_docs VALUES (?,?)", (f"C:x{i}", did))
     # 一条 good 实体互连 (bad 全孤岛)

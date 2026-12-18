@@ -30,7 +30,7 @@ _DIM_WEIGHTS = {
     "cleanliness": 0.25, "retrievability": 0.10, "freshness": 0.15,
 }
 _MIN_DOCS = 30  # 低于此数不评卷, 聚入散件
-_HOME_PREFIX_RE = re.compile(r"^/Users/[^/]+/Documents/")
+_HOME_PREFIX_RE = re.compile(r"^/Users/[^/]+/(Documents/)?")
 _SECTION_GARBAGE_RE = re.compile(r"^(?:§|[0-9]+(?:\.[0-9]+)*[.、\s]?|[一二三四五六七八九十]+、)")
 
 
@@ -48,12 +48,19 @@ def normalize_system(path: str) -> str:
     return seg[0]
 
 
-def doc_system(metadata_json: str | None) -> str:
+def doc_system(metadata_json: str | None, canonical_path: str | None = None) -> str:
     try:
         m = json.loads(metadata_json or "{}")
     except Exception:
         m = {}
-    return normalize_system(m.get("relative_path") or m.get("source_path") or "")
+    rel = m.get("relative_path") or ""
+    cpath = canonical_path or ""
+    if not rel and cpath.startswith("kos::"):
+        # reflux 批: relative 缺 → canonical 的 zone 段优先于绝对 source_path (J32 后遗症兜底)
+        parts = cpath.split("::", 2)
+        if len(parts) == 3 and parts[1]:
+            rel = parts[1]
+    return normalize_system(rel or m.get("source_path") or "")
 
 
 def _rel_to_median(value: float, median: float, cap: float = 2.0) -> float:
@@ -98,9 +105,9 @@ def _pct_score(good_pct: float) -> float:
 def compute_quality(conn: sqlite3.Connection, min_docs: int = _MIN_DOCS) -> dict[str, Any]:
     """全库评估: 返回 {systems: [...], computed_at, meta} (不落盘). min_docs 测试面注入."""
     docs = conn.execute(
-        "SELECT doc_id, metadata_json, LENGTH(body) AS blen, kind, updated_at FROM documents"
+        "SELECT doc_id, metadata_json, canonical_path, LENGTH(body) AS blen, kind, updated_at FROM documents"
     ).fetchall()
-    doc2sys = {d["doc_id"]: doc_system(d["metadata_json"]) for d in docs}
+    doc2sys = {d["doc_id"]: doc_system(d["metadata_json"], d["canonical_path"]) for d in docs}
 
     # FTS 可检索 (正文有 token)
     fts_ids = {r[0] for r in conn.execute(
