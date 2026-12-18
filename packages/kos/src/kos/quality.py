@@ -84,7 +84,8 @@ def _age_score(updated_at: Any) -> float:
 
 def _pct_score(good_pct: float) -> float:
     """比例型指标 (越高越好) → 分数: 100%→100, 50%→~62, 0%→20."""
-    return 20.0 + 80.0 * (max(0.0, min(good_pct, 1.0)) ** 1.2)
+    ratio: float = max(0.0, min(good_pct, 1.0))
+    return 20.0 + 80.0 * float(ratio**1.2)
 
 
 def compute_quality(conn: sqlite3.Connection, min_docs: int = _MIN_DOCS) -> dict[str, Any]:
