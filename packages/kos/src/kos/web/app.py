@@ -1785,8 +1785,32 @@ async def patrol_page() -> Any:
         _log = _P_lag(_os_lag.environ.get("KOS_HOME", str(_P_lag.home() / ".kos"))) / "logs" / "indexer.out.log"
         hb["index_lag_s"] = int(max(0, _time_lag.time() - _log.stat().st_mtime))
     except Exception:
-        pass
-    return render("patrol", subs=subs, cons=cons, fres=fres, usage=usage, daily=daily, hb=hb)
+        hb["index_lag_s"] = None
+    # QAS-v1 体系质量快照 (缺表 → 空卡不渲染; 与检索降权同源同表)
+    quality: dict[str, Any] = {}
+    try:
+        from kos.config import get_artifact_path as _gap
+        import sqlite3 as _sq
+        _qc = _sq.connect(str(_gap("retrievalDatabase")))
+        _qc.row_factory = _sq.Row
+        _rows_q = _qc.execute(
+            "SELECT system, score, grade, qf, docs, computed_at FROM kos_quality_system "
+            "ORDER BY score DESC").fetchall()
+        _qc.close()
+        if _rows_q:
+            quality = {
+                "computed_at": str(_rows_q[0]["computed_at"]),
+                "n": len(_rows_q),
+                "grades": {g: sum(1 for r in _rows_q if r["grade"] == g)
+                           for g in ("A", "B", "C", "D", "E")},
+                "top": [{"system": r["system"], "score": round(r["score"], 1), "grade": r["grade"]}
+                        for r in _rows_q[:3]],
+                "worst": [{"system": r["system"], "score": round(r["score"], 1), "grade": r["grade"]}
+                          for r in _rows_q[-3:]],
+            }
+    except Exception:
+        quality = {}
+    return render("patrol", subs=subs, cons=cons, fres=fres, usage=usage, daily=daily, hb=hb, quality=quality)
 
 
 @app.get("/context", response_class=HTMLResponse, response_model=None)
@@ -2501,6 +2525,26 @@ def _render_patrol(ctx) -> Iterator[str]:  # type: ignore[no-untyped-def]
         yield (f'<p class="count-note" style="margin:6px 0 0">索引器滞后 '
                f'<b style="color:{color}">{lag_min} 分钟</b>'
                f'（阈值 15 分钟 · 日志 mtime 口径）</p>')
+    # QAS-v1 体系质量 (快照表投影; 缺表不渲染 — 与检索降权同源)
+    _q = ctx.get("quality") or {}
+    if _q:
+        _g = _q.get("grades", {})
+        _gsum = ' · '.join(f'{g}×{_g[g]}' for g in ("A", "B", "C", "D", "E") if _g.get(g))
+        yield (f'<div style="margin-top:10px;border-top:1px dashed var(--edge);padding-top:8px">'
+               f'<p class="count-note" style="margin:2px 0 4px">📊 体系质量（QAS-v1 · '
+               f'{_q.get("n")} 体系 · {_gsum} · {_q.get("computed_at", "")[:8]}）</p>')
+        for row in (_q.get("worst") or []):
+            _c = "var(--moss)" if row["grade"] in ("A", "B") else (
+                "var(--amber)" if row["grade"] == "C" else "var(--seal)")
+            yield (f'<p style="font-size:11.5px;margin:2px 0">'
+                   f'<b style="color:{_c}">{row["grade"]}</b> '
+                   f'<span style="font-family:var(--mono)">{row["score"]:5.1f}</span> '
+                   f'{escape(row["system"])}'
+                   f'<span style="color:var(--ink3)"> · 最低三体系（检索降权待触发面）</span></p>')
+        for row in (_q.get("top") or [])[:1]:
+            yield (f'<p style="font-size:11.5px;margin:2px 0;color:var(--ink3)">'
+                   f'最高 {row["grade"]} {row["score"]:5.1f} {escape(row["system"])}</p>')
+        yield '</div>'
     # 告警史 + 24h FAIL 轮明细 (探针 3-FAIL 连击门记录)
     _alerts = hb.get("alerts") or []
     _fails = hb.get("fails") or []

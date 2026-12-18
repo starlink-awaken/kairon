@@ -152,6 +152,26 @@ def run_meta_drift() -> dict:
             "unregistered_entity_types": type_drift}
 
 
+def run_quality_recompute() -> dict:
+    """QAS-v1 质量快照重算 — 体系评分物化, 检索降权随之刷新 (QAS 设计 §5)."""
+    from kos.quality import run_quality_snapshot
+
+    conn = _kos_db()
+    try:
+        report = run_quality_snapshot(conn)
+    finally:
+        conn.close()
+    return {
+        "evaluated": report["evaluated"],
+        "total_docs": report["total_docs"],
+        "computed_at": report["computed_at"],
+        "worst": [
+            {"system": s["system"], "score": s["score"], "grade": s["grade"]}
+            for s in report["systems"][-3:]
+        ],
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="kos cycle tasks")
     ap.add_argument("--subscriptions", action="store_true")
@@ -159,9 +179,10 @@ def main() -> int:
     ap.add_argument("--freshness", action="store_true")
     ap.add_argument("--snapshot", action="store_true")
     ap.add_argument("--drift", action="store_true")
+    ap.add_argument("--quality", action="store_true")
     args = ap.parse_args()
     run_all = not (args.subscriptions or args.consensus or args.freshness
-                   or args.snapshot or args.drift)
+                   or args.snapshot or args.drift or args.quality)
 
     out: dict = {"timestamp": datetime.now().isoformat(timespec="seconds")}
     if args.subscriptions or run_all:
@@ -189,6 +210,11 @@ def main() -> int:
             out["meta_drift"] = run_meta_drift()
         except Exception as e:
             out["meta_drift"] = {"error": f"{type(e).__name__}: {e}"}
+    if args.quality or run_all:
+        try:
+            out["quality_recompute"] = run_quality_recompute()
+        except Exception as e:
+            out["quality_recompute"] = {"error": f"{type(e).__name__}: {e}"}
 
     print(json.dumps(out, ensure_ascii=False, default=str))
     return 0
