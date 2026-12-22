@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 import sys
 import time
 from datetime import datetime
@@ -172,13 +173,28 @@ class IncrementalIndexer:
                     continue
 
                 fpath = Path(root) / fname
+                # INC-20261222b: 非常规文件守卫。pytest 夹具可能造出 *.md 的 FIFO
+                # (实证: @管理域 21 个 0o10644), open() 读哈希会永久阻塞拖死整轮
+                # daemon。只索引常规文件。
+                try:
+                    if not stat.S_ISREG(fpath.stat().st_mode):
+                        continue
+                except OSError:
+                    continue
                 rel_path = str(fpath.relative_to(scan_path))
                 stats["scanned"] += 1
 
                 try:
                     # 快速检查: mtime 是否晚于上次索引
                     fmtime = datetime.fromtimestamp(fpath.stat().st_mtime).strftime("%Y%m%d%H%M%S")
-                    if fmtime <= last_index_ts:
+                    existing_fp = self.conn.execute(
+                        "SELECT sha256_hash, absent_since FROM file_fingerprints WHERE canonical_path = ?",
+                        (f"kos::{zone_id}::{rel_path}",),
+                    ).fetchone()
+                    # INC-20261222c: mtime 快速路径只对已入库且未标记消失的行生效。
+                    # 首轮中断重跑时, 未入库文件 mtime 早于 zone 级 MAX(last_indexed) 会被永久跳过
+                    # (实证: @管理域 07-存储 973 篇全漏); 标记消失后重现的文件即使旧 mtime 也必须走更新。
+                    if existing_fp and existing_fp["absent_since"] is None and fmtime <= last_index_ts:
                         # 文件未修改，跳过
                         stats["unchanged"] += 1
                         continue
@@ -187,16 +203,13 @@ class IncrementalIndexer:
                     fhash = self._compute_hash(fpath)
 
                     # 检查是否已索引
-                    existing = self.conn.execute(
-                        "SELECT sha256_hash FROM file_fingerprints WHERE canonical_path = ?",
-                        (f"{zone_id}::{rel_path}",),
-                    ).fetchone()
+                    existing = existing_fp
 
                     if not existing:
                         # 新增文档
                         self._index_document(fpath, zone_id, rel_path, fhash, fmtime)
                         stats["added"] += 1
-                    elif existing["sha256_hash"] != fhash:
+                    elif existing["sha256_hash"] != fhash or existing["absent_since"] is not None:
                         # 文档变更
                         self._update_document(fpath, zone_id, rel_path, fhash, fmtime)
                         stats["updated"] += 1

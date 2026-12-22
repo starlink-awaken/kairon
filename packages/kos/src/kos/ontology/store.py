@@ -107,6 +107,12 @@ def put_entity(entity: Entity) -> dict[str, Any]:
         conn.close()
         return {"error": f"Invalid entity ID: {entity.entity_id}"}
 
+    # INC-20261222a: 写入侧大小写归一。枚举序列化产出小写 'concept' 等, 而注册表
+    # kos_entity_type_meta 与查询侧 (web/app.py, auto_builder.py) 均用 Title Case
+    # 'Concept'。不归一会让 P14 元模型漂移反复 FAIL (37 行 CON-BOS 实证)。
+    raw_type = str(entity.entity_type.value if hasattr(entity.entity_type, "value") else entity.entity_type)
+    canonical_type = raw_type.title() if raw_type.islower() else raw_type
+
     now = entity.updated_at or datetime.now().isoformat()
     conn.execute(
         """INSERT OR REPLACE INTO kos_entities
@@ -115,7 +121,7 @@ def put_entity(entity: Entity) -> dict[str, Any]:
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             entity.entity_id,
-            entity.entity_type.value,
+            canonical_type,
             entity.label,
             json.dumps(entity.aliases, ensure_ascii=False) if entity.aliases else None,
             entity.description,
