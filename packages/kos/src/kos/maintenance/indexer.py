@@ -188,13 +188,13 @@ class IncrementalIndexer:
                     # 快速检查: mtime 是否晚于上次索引
                     fmtime = datetime.fromtimestamp(fpath.stat().st_mtime).strftime("%Y%m%d%H%M%S")
                     existing_fp = self.conn.execute(
-                        "SELECT sha256_hash FROM file_fingerprints WHERE canonical_path = ?",
+                        "SELECT sha256_hash, absent_since FROM file_fingerprints WHERE canonical_path = ?",
                         (f"kos::{zone_id}::{rel_path}",),
                     ).fetchone()
-                    # INC-20261222c: mtime 快速路径只对已入库行生效。首轮中断重跑时,
-                    # 未入库文件 mtime 早于 zone 级 MAX(last_indexed) 会被永久跳过
-                    # (实证: @管理域 07-存储 973 篇全漏)。未入库必须走完整指纹路径。
-                    if existing_fp and fmtime <= last_index_ts:
+                    # INC-20261222c: mtime 快速路径只对已入库且未标记消失的行生效。
+                    # 首轮中断重跑时, 未入库文件 mtime 早于 zone 级 MAX(last_indexed) 会被永久跳过
+                    # (实证: @管理域 07-存储 973 篇全漏); 标记消失后重现的文件即使旧 mtime 也必须走更新。
+                    if existing_fp and existing_fp["absent_since"] is None and fmtime <= last_index_ts:
                         # 文件未修改，跳过
                         stats["unchanged"] += 1
                         continue
@@ -209,7 +209,7 @@ class IncrementalIndexer:
                         # 新增文档
                         self._index_document(fpath, zone_id, rel_path, fhash, fmtime)
                         stats["added"] += 1
-                    elif existing["sha256_hash"] != fhash:
+                    elif existing["sha256_hash"] != fhash or existing["absent_since"] is not None:
                         # 文档变更
                         self._update_document(fpath, zone_id, rel_path, fhash, fmtime)
                         stats["updated"] += 1

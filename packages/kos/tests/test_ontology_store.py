@@ -213,5 +213,28 @@ class TestExportFormats(unittest.TestCase):
         self.assertIn("a schema:", result)
 
 
+def test_put_entity_normalizes_lowercase_type_to_canonical_title_case(tmp_path, monkeypatch):
+    import sqlite3 as _sqlite3
+
+    from kos.ontology import store as store_mod
+    from kos.ontology._types import ENTITY_ID_PREFIXES, Entity, EntityType
+
+    db_path = tmp_path / "ont.db"
+    def _conn():
+        c = _sqlite3.connect(str(db_path))
+        c.row_factory = _sqlite3.Row
+        return c
+
+    monkeypatch.setattr(store_mod, "_get_conn", _conn)
+    prefix = {etype: p for p, etype in ENTITY_ID_PREFIXES.items()}[EntityType.SKILL]
+    eid = prefix + "CANON-TEST"
+    res = store_mod.put_entity(Entity(entity_id=eid, entity_type="skill", label="T"))
+    assert "error" not in res
+    conn = _conn()
+    row = conn.execute("SELECT entity_type FROM kos_entities WHERE entity_id=?", (eid,)).fetchone()
+    conn.close()
+    assert row[0] == "Skill"
+
+
 if __name__ == "__main__":
     unittest.main()

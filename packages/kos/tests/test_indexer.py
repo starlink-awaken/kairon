@@ -320,3 +320,182 @@ class TestIncrementalCleanupGuards:
         stats = idx.run(embed=False)
         assert idx.now != "20261213090000"
         assert stats["timestamp"] == idx.now
+
+    def test_old_mtime_file_without_current_fingerprint_is_indexed(self, monkeypatch, tmp_path):
+        """路径迁移后旧 mtime 文件不能被 zone 级快速路径永久跳过。"""
+        import sqlite3
+
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        source = tmp_path / "migrated.md"
+        source.write_text("# migrated\n", encoding="utf-8")
+
+        idx = IncrementalIndexer.__new__(IncrementalIndexer)
+        idx._conn = sqlite3.connect(":memory:")
+        idx._conn.row_factory = sqlite3.Row
+        idx._conn.execute(
+            """
+            CREATE TABLE file_fingerprints (
+                canonical_path TEXT PRIMARY KEY,
+                zone TEXT NOT NULL,
+                sha256_hash TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                file_mtime TEXT NOT NULL,
+                last_indexed TEXT NOT NULL,
+                absent_since TEXT,
+                file_format TEXT NOT NULL
+            )
+            """
+        )
+        idx._conn.execute(
+            "INSERT INTO file_fingerprints VALUES (?,?,?,?,?,?,?,?)",
+            ("kos::zone::old.md", "zone", "old", 1, "20200101000000", "29991231235959", None, ".md"),
+        )
+        idx._conn.commit()
+        idx.now = "20261220120000"
+
+        indexed = []
+
+        def record_index(fpath, zone_id, rel_path, fhash, fmtime):
+            indexed.append((zone_id, rel_path, fhash, fmtime))
+
+        monkeypatch.setattr(idx, "_index_document", record_index)
+
+        stats = idx._scan_zone("zone", {"path": str(tmp_path), "filePatterns": ["*.md"]})
+
+        assert stats["scanned"] == 1
+        assert stats["added"] == 1
+        assert indexed and indexed[0][1] == "migrated.md"
+
+    def test_current_fingerprint_uses_mtime_fast_path(self, monkeypatch, tmp_path):
+        """已有当前 canonical path 且未晚于 cutoff 时应保持 unchanged。"""
+        import sqlite3
+
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        source = tmp_path / "known.md"
+        source.write_text("# known\n", encoding="utf-8")
+
+        idx = IncrementalIndexer.__new__(IncrementalIndexer)
+        idx._conn = sqlite3.connect(":memory:")
+        idx._conn.row_factory = sqlite3.Row
+        idx._conn.execute(
+            """
+            CREATE TABLE file_fingerprints (
+                canonical_path TEXT PRIMARY KEY,
+                zone TEXT NOT NULL,
+                sha256_hash TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                file_mtime TEXT NOT NULL,
+                last_indexed TEXT NOT NULL,
+                absent_since TEXT,
+                file_format TEXT NOT NULL
+            )
+            """
+        )
+        idx._conn.execute(
+            "INSERT INTO file_fingerprints VALUES (?,?,?,?,?,?,?,?)",
+            ("kos::zone::known.md", "zone", "known", 1, "20200101000000", "29991231235959", None, ".md"),
+        )
+        idx._conn.commit()
+        idx.now = "20261220120000"
+
+        monkeypatch.setattr(idx, "_compute_hash", lambda *_args: (_ for _ in ()).throw(AssertionError("hashed")))
+
+        stats = idx._scan_zone("zone", {"path": str(tmp_path), "filePatterns": ["*.md"]})
+
+        assert stats["scanned"] == 1
+        assert stats["unchanged"] == 1
+        assert stats["added"] == 0
+        assert stats["updated"] == 0
+
+    def test_reappeared_old_mtime_file_clears_absent_state(self, monkeypatch, tmp_path):
+        """被标记 absent 的文件恢复后，即使 mtime 较旧也必须恢复 active。"""
+        import sqlite3
+
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        source = tmp_path / "restored.md"
+        source.write_text("# restored\n", encoding="utf-8")
+
+        idx = IncrementalIndexer.__new__(IncrementalIndexer)
+        idx._conn = sqlite3.connect(":memory:")
+        idx._conn.row_factory = sqlite3.Row
+        idx._conn.execute(
+            """
+            CREATE TABLE file_fingerprints (
+                canonical_path TEXT PRIMARY KEY,
+                zone TEXT NOT NULL,
+                sha256_hash TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                file_mtime TEXT NOT NULL,
+                last_indexed TEXT NOT NULL,
+                absent_since TEXT,
+                file_format TEXT NOT NULL
+            )
+            """
+        )
+        idx._conn.execute(
+            """
+            CREATE TABLE documents (
+                doc_id TEXT, title TEXT, kind TEXT, zone TEXT, status TEXT,
+                source TEXT, owner TEXT, created_at TEXT, updated_at TEXT,
+                trust_level TEXT, freshness TEXT, review_status TEXT,
+                schema_version TEXT, canonical_path TEXT, source_url TEXT,
+                write_policy TEXT, metadata_json TEXT, body TEXT,
+                file_size INTEGER, file_mtime TEXT
+            )
+            """
+        )
+        idx._conn.execute(
+            "CREATE TABLE documents_fts (doc_id TEXT, title TEXT, body TEXT, tags TEXT, canonical_path TEXT)"
+        )
+        fhash = idx._compute_hash(source)
+        idx._conn.execute(
+            "INSERT INTO file_fingerprints VALUES (?,?,?,?,?,?,?,?)",
+            ("kos::zone::restored.md", "zone", fhash, source.stat().st_size, "20200101000000", "29991231235959", "20261219000000", ".md"),
+        )
+        idx._conn.commit()
+        idx.now = "20261220120000"
+
+        stats = idx._scan_zone("zone", {"path": str(tmp_path), "filePatterns": ["*.md"]})
+
+        assert stats["scanned"] == 1
+        assert stats["updated"] == 1
+        assert idx._conn.execute(
+            "SELECT absent_since FROM file_fingerprints WHERE canonical_path=?",
+            ("kos::zone::restored.md",),
+        ).fetchone()[0] is None
+
+    def test_non_regular_fifo_md_file_is_skipped_without_blocking(self, tmp_path, monkeypatch):
+        import os
+        import sqlite3
+        import stat as stat_mod
+
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        if not hasattr(os, "mkfifo"):
+            return
+        fifo = tmp_path / "pipe.md"
+        os.mkfifo(fifo)
+        normal = tmp_path / "normal.md"
+        normal.write_text("# normal\n", encoding="utf-8")
+        assert not stat_mod.S_ISREG(fifo.stat().st_mode)
+
+        idx = IncrementalIndexer.__new__(IncrementalIndexer)
+        idx._conn = sqlite3.connect(":memory:")
+        idx._conn.row_factory = sqlite3.Row
+        idx._conn.execute(
+            "CREATE TABLE file_fingerprints (canonical_path TEXT PRIMARY KEY, zone TEXT NOT NULL, "
+            "sha256_hash TEXT NOT NULL, file_size INTEGER NOT NULL, file_mtime TEXT NOT NULL, "
+            "last_indexed TEXT NOT NULL, absent_since TEXT, file_format TEXT NOT NULL)"
+        )
+        idx._conn.commit()
+        idx.now = "20261222120000"
+        indexed = []
+        monkeypatch.setattr(idx, "_index_document", lambda fpath, z, rel, h, m: indexed.append(rel))
+
+        stats = idx._scan_zone("zone", {"path": str(tmp_path), "filePatterns": ["*.md"]})
+        assert stats["scanned"] == 1
+        assert indexed == ["normal.md"]
+
