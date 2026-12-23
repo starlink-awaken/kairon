@@ -14,7 +14,7 @@ venv/
 .venv.bak/
 
 # ── uv ──
-uv.lock
+# uv.lock 已入库：作为 workspace 可复现解析基准，勿重新加入忽略
 
 # ── IDE ──
 .idea/
