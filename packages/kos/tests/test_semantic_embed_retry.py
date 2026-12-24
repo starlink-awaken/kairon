@@ -69,3 +69,19 @@ def test_task_payload_only_for_query(monkeypatch):
         semantic._embed_texts_omlx(["query text"], task="query")
     assert "task" not in seen[0]
     assert seen[1]["task"] == "query"
+
+
+def test_probe_payload_omits_internal_task(monkeypatch):
+    """Dimension probes must stay within the gateway wire contract."""
+    monkeypatch.setattr(semantic, "_get_embed_backend", lambda: "omlx")
+    seen = []
+
+    def capture(req, timeout=None):
+        seen.append(json.loads(req.data.decode()))
+        return _resp([0.0, 0.1, 0.2])
+
+    with patch.object(urllib.request, "urlopen", capture):
+        result = semantic._embed_texts_omlx(["probe"], task="probe")
+
+    assert result == [[0.0, 0.1, 0.2]]
+    assert "task" not in seen[0]

@@ -499,3 +499,128 @@ class TestIncrementalCleanupGuards:
         assert stats["scanned"] == 1
         assert indexed == ["normal.md"]
 
+    def test_vector_dimension_mismatch_fails_closed(self, tmp_path, monkeypatch):
+        import lancedb
+
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        db_path = tmp_path / "kos.sqlite"
+        idx = IncrementalIndexer(db_path=str(db_path))
+        idx.conn.execute(
+            "CREATE TABLE documents (doc_id TEXT, title TEXT, body TEXT, updated_at TEXT)"
+        )
+        idx.conn.execute(
+            "INSERT INTO documents VALUES ('doc-1', 'title', 'body', '99999999999999')"
+        )
+        idx.conn.commit()
+
+        vectors = tmp_path / "vectors"
+        db = lancedb.connect(str(vectors))
+        db.create_table(
+            "kos_documents",
+            [{"vector": [0.0] * 512, "doc_id": "old", "chunk_idx": 0}],
+        )
+        monkeypatch.setattr(
+            "kos.semantic._embed_texts",
+            lambda texts, task="document": [[0.1] * 768 for _ in texts],
+        )
+        monkeypatch.setattr("kos.semantic.embed_meta_matches", lambda: True)
+
+        result = idx._update_vector_index()
+        assert result["embedded"] == 0
+        assert result["errors"] == 1
+        assert "dimension mismatch" in result["error_msg"]
+
+        table = db.open_table("kos_documents")
+        assert table.count_rows() == 1
+
+    def test_incremental_vector_update_replaces_docs_and_refreshes_metadata(self, tmp_path, monkeypatch):
+        import json
+        import lancedb
+
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        db_path = tmp_path / "kos.sqlite"
+        idx = IncrementalIndexer(db_path=str(db_path))
+        idx.conn.execute(
+            "CREATE TABLE documents (doc_id TEXT, title TEXT, body TEXT, updated_at TEXT)"
+        )
+        idx.conn.execute(
+            "INSERT INTO documents VALUES ('doc-1', 'title', 'body', '99999999999999')"
+        )
+        idx.conn.commit()
+
+        vectors = tmp_path / "vectors"
+        db = lancedb.connect(str(vectors))
+        db.create_table(
+            "kos_documents",
+            [
+                {"vector": [0.0] * 4, "doc_id": "doc-1", "chunk_idx": 0},
+                {"vector": [0.0] * 4, "doc_id": "doc-1", "chunk_idx": 1},
+                {"vector": [0.0] * 4, "doc_id": "other", "chunk_idx": 0},
+            ],
+        )
+        meta_path = vectors / "__embed_meta.json"
+        meta_path.write_text(json.dumps({"fingerprint": "test", "chunks": 3}), encoding="utf-8")
+
+        monkeypatch.setattr("kos.semantic.embed_meta_matches", lambda: True)
+        monkeypatch.setattr(
+            "kos.semantic._embed_texts",
+            lambda texts, task="document": [[1.0] * 4 for _ in texts],
+        )
+        monkeypatch.setattr("kos.semantic._write_embed_meta", lambda chunks: meta_path.write_text(
+            json.dumps({"fingerprint": "test", "chunks": chunks}), encoding="utf-8"
+        ))
+
+        result = idx._update_vector_index()
+        assert result["embedded"] == 1
+        assert result["errors"] == 0
+
+        table = db.open_table("kos_documents")
+        rows = table.to_arrow()
+        doc_ids = rows.column("doc_id").to_pylist()
+        assert doc_ids.count("doc-1") == 1
+        assert doc_ids.count("other") == 1
+        assert json.loads(meta_path.read_text(encoding="utf-8"))["chunks"] == 2
+        idx.close()
+
+    def test_short_embedding_response_preserves_existing_rows(self, tmp_path, monkeypatch):
+        import json
+        import lancedb
+
+        from kos.maintenance.indexer import IncrementalIndexer
+
+        db_path = tmp_path / "kos.sqlite"
+        idx = IncrementalIndexer(db_path=str(db_path))
+        idx.conn.execute(
+            "CREATE TABLE documents (doc_id TEXT, title TEXT, body TEXT, updated_at TEXT)"
+        )
+        idx.conn.execute(
+            "INSERT INTO documents VALUES ('doc-1', 'title', 'body', '99999999999999')"
+        )
+        idx.conn.commit()
+
+        vectors = tmp_path / "vectors"
+        db = lancedb.connect(str(vectors))
+        db.create_table(
+            "kos_documents",
+            [{"vector": [0.0] * 4, "doc_id": "doc-1", "chunk_idx": 0}],
+        )
+        meta_path = vectors / "__embed_meta.json"
+        meta_path.write_text(json.dumps({"fingerprint": "test", "chunks": 1}), encoding="utf-8")
+
+        monkeypatch.setattr("kos.semantic.embed_meta_matches", lambda: True)
+        monkeypatch.setattr(
+            "kos.semantic._embed_texts",
+            lambda texts, task="document": [[1.0] * 4 for _ in texts[:-1]],
+        )
+
+        result = idx._update_vector_index()
+        assert result["embedded"] == 0
+        assert result["errors"] == 1
+        assert "incomplete" in result["error_msg"]
+        table = db.open_table("kos_documents")
+        assert table.count_rows() == 1
+        assert json.loads(meta_path.read_text(encoding="utf-8"))["chunks"] == 1
+        idx.close()
+

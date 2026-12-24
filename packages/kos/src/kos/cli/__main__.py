@@ -1085,6 +1085,7 @@ def main() -> None:
                 print(f"  {k}: {v / 1024 / 1024:.1f} MB" if v > 1024 * 1024 else f"  {k}: {v} B")
             if snap["pruned"]:
                 print(f"已清理旧快照: {', '.join(snap['pruned'])}")
+        return
     elif args.command == "suggest":
         from kos.search_features import SearchFeatures
 

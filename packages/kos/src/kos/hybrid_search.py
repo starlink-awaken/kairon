@@ -45,6 +45,17 @@ from kos.config import get_artifact_path
 from kos.db import get_connection
 
 
+# Governance state is time-sensitive and can remain in historical documents
+# after the authoritative board has changed. Keep the source text intact, but
+# expose a machine-readable warning so consumers do not treat a retrieved
+# claim as current authorization or L4 acceptance.
+_GOVERNANCE_CLAIM_MARKERS = (
+    "对象级正式 L4",
+    "中心级正式 L4",
+    "系统级正式 L4",
+)
+
+
 class HybridSearchEngine:
     """统一混合检索引擎。
 
@@ -104,11 +115,50 @@ class HybridSearchEngine:
 
         query = query.strip()
 
+        # Semantic results depend on the active vector table and embedding
+        # profile. Include that runtime state in the cache namespace so a
+        # rebuild or a model-dimension correction cannot serve an old hybrid
+        # result with stale source metadata.
+        semantic_state: dict[str, Any] | None = None
+        cache_variant: str | None = None
+        if mode in {"semantic", "hybrid"}:
+            try:
+                from kos.semantic import status as semantic_status
+
+                semantic_state = semantic_status()
+            except Exception as exc:  # noqa: BLE001
+                semantic_state = {"status": "unknown", "detail": str(exc)}
+            cache_variant = json.dumps(
+                {
+                    key: semantic_state.get(key)
+                    for key in (
+                        "status",
+                        "backend",
+                        "documents",
+                        "dimensions",
+                        "table_dimensions",
+                    )
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+
         # 0. 查缓存
         if use_cache and self._cache is not False:
-            cached = self.cache.get(query, mode, limit)  # type: ignore[reportOptionalMemberAccess]
+            cached = self.cache.get(  # type: ignore[reportOptionalMemberAccess]
+                query, mode, limit, variant=cache_variant
+            )
             if cached is not None:
+                governance_warnings = self._annotate_governance_warnings(
+                    cached.get("results", [])
+                )
                 cached["elapsed_ms"] = round((time.monotonic() - t0) * 1000, 2)
+                if semantic_state and semantic_state.get("status") != "active":
+                    # Cached keyword/graph results must retain the current semantic degradation signal.
+                    cached["semantic_status"] = semantic_state
+                if governance_warnings:
+                    cached["governance_warnings"] = governance_warnings
                 return cached
 
         # 1. 查询计划: 决定走哪些检索路径
@@ -139,6 +189,7 @@ class HybridSearchEngine:
 
         # 4. 结果后处理
         final = self._post_process(fused, limit, context)
+        governance_warnings = self._annotate_governance_warnings(final)
 
         elapsed_ms = round((time.monotonic() - t0) * 1000, 2)
 
@@ -151,6 +202,12 @@ class HybridSearchEngine:
             "sources": {k: len(v) for k, v in results.items()},
             "elapsed_ms": elapsed_ms,
         }
+        if semantic_state and semantic_state.get("status") != "active":
+            # Keep keyword/context consumers usable while exposing that the
+            # semantic arm is degraded instead of silently looking healthy.
+            result["semantic_status"] = semantic_state
+        if governance_warnings:
+            result["governance_warnings"] = governance_warnings
 
         # 写入缓存
         if use_cache and self._cache is not False and final:
@@ -165,6 +222,7 @@ class HybridSearchEngine:
                     "query_plan": plan,
                     "count": len(final),
                 },
+                variant=cache_variant,
             )
 
         return result
@@ -564,6 +622,30 @@ class HybridSearchEngine:
         for d in docs:
             if not d.get("snippet") and d.get("doc_id") in excerpts:
                 d["snippet"] = excerpts[d["doc_id"]]
+
+    @staticmethod
+    def _annotate_governance_warnings(docs: list[dict]) -> list[dict]:
+        """Mark historical governance claims without rewriting retrieved text."""
+        warnings: list[dict] = []
+        for doc in docs:
+            snippet = str(doc.get("snippet", ""))
+            title = str(doc.get("title", ""))
+            compact_text = re.sub(r"\s+", "", f"{title}\n{snippet}")
+            matched = next(
+                (marker for marker in _GOVERNANCE_CLAIM_MARKERS if marker.replace(" ", "") in compact_text),
+                None,
+            )
+            if matched is None:
+                continue
+            warning = {
+                "code": "governance_claim_requires_current_authority",
+                "marker": matched,
+                "message": "该片段包含治理/L4状态断言，必须以当前权威看板和具名签收核验，不能直接视为当前状态",
+                "canonical_path": doc.get("canonical_path", ""),
+            }
+            doc["content_warning"] = warning
+            warnings.append(warning)
+        return warnings
 
     # ── 工具方法 ────────────────────────────────────────────
 

@@ -221,16 +221,30 @@ def _embed_texts_omlx(texts: list[str], task: str = "document") -> list[list[flo
     import urllib.request
     import urllib.error
 
+    # EG2 accepts the OpenAI-compatible model/input payload. It accepts the
+    # optional ``query`` selector, but rejects the internal ``probe`` value
+    # with HTTP 400. Dimension probing must use the same endpoint without
+    # leaking an internal task name into the wire contract.
     payload = json.dumps(
         {
             "model": OMLX_EMBED_MODEL,
             "input": texts,
-            **({"task": task} if task != "document" else {}),
+            **({"task": task} if task == "query" else {}),
         }
     ).encode("utf-8")
 
     last_exc: Exception | None = None
-    for attempt in range(3):
+    # Query traffic must fail fast so a degraded embedding gateway cannot
+    # stall keyword/graph consumers. Indexing keeps bounded retries, while a
+    # query uses one short attempt and lets the hybrid caller fall back.
+    is_fast = task in {"query", "probe"}
+    timeout_key = "KOS_EMBED_QUERY_TIMEOUT_SECONDS" if task == "query" else (
+        "KOS_EMBED_PROBE_TIMEOUT_SECONDS" if task == "probe" else "KOS_EMBED_TIMEOUT_SECONDS"
+    )
+    timeout_default = "3" if task == "query" else ("2" if task == "probe" else "120")
+    timeout = float(os.environ.get(timeout_key, timeout_default))
+    attempts = 1 if is_fast else 3
+    for attempt in range(attempts):
         req = urllib.request.Request(
             f"{_embed_gateway_url()}/v1/embeddings",
             data=payload,
@@ -241,7 +255,7 @@ def _embed_texts_omlx(texts: list[str], task: str = "document") -> list[list[flo
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=120.0) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 return [item["embedding"] for item in sorted(data["data"], key=lambda x: x["index"])]
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
@@ -317,12 +331,41 @@ def _embed_meta_path():
     return Path(get_artifact_path("retrievalDatabase")).parent / "vectors" / "__embed_meta.json"
 
 
-def embed_meta_matches() -> bool:
-    """False = 老库/未知来源/模型已换, 需重建。"""
-    try:
-        import json as _json
+def _table_vector_dimension(table: Any) -> int | None:
+    """Return the physical vector width declared by a LanceDB table.
 
-        return _json.loads(_embed_meta_path().read_text()).get("fingerprint") == embed_fingerprint()
+    The embed fingerprint alone cannot prove that the table was built with the
+    current model.  Older builds can carry a stale fingerprint while the table
+    still stores vectors from a different dimension.  Read the schema before
+    advertising semantic search as active and fail closed when it is missing or
+    unreadable.
+    """
+    try:
+        field = table.schema.field("vector")
+        width = getattr(field.type, "list_size", None)
+        return int(width) if width is not None and int(width) > 0 else None
+    except Exception:
+        return None
+
+
+def embed_meta_matches() -> bool:
+    """Return whether metadata and the physical vector table share the model and coverage."""
+    try:
+        payload = json.loads(_embed_meta_path().read_text())
+        if payload.get("fingerprint") != embed_fingerprint():
+            return False
+
+        db = _get_lancedb()
+        if VECTOR_TABLE not in db.table_names():
+            return True
+        table = db.open_table(VECTOR_TABLE)
+        table_dim = _table_vector_dimension(table)
+        if table_dim != _get_embedding_dim():
+            return False
+        expected_chunks = payload.get("chunks")
+        if expected_chunks is not None and int(expected_chunks) != table.count_rows():
+            return False
+        return True
     except Exception:
         return False
 
@@ -355,7 +398,7 @@ def _get_embedding_dim() -> int:
         if _probed_dim is None:
             # 网关背后可能是 qwen3-8b(4096d)也可能是 EG2(768d)等, 写死必错;
             # 真实探测一次并缓存, fingerprint/建表列都依赖它。
-            probe = _embed_texts_omlx(["dim probe"])
+            probe = _embed_texts_omlx(["dim probe"], task="probe")
             _probed_dim = len(probe[0]) if probe and probe[0] else 4096
             logger.info("KOS embedding dim probed: %d", _probed_dim)
         return _probed_dim
@@ -758,15 +801,34 @@ def status() -> dict:
             tbl = db.open_table(VECTOR_TABLE)
             count = tbl.count_rows()
             backend = _get_embed_backend()
+            current_dim = _get_embedding_dim()
+            table_dim = _table_vector_dimension(tbl)
             st = {
                 "status": "active",
                 "documents": count,
                 "backend": backend,
-                "dimensions": _get_embedding_dim(),
+                "dimensions": current_dim,
             }
-            if not embed_meta_matches():
+            if table_dim is None:
                 st["status"] = "model_mismatch"
-                st["detail"] = "向量库由别的嵌入模型构建, 需重建(kos-semantic build)"
+                st["detail"] = "向量表缺少可读的 vector 列, 需重建(kos-semantic build)"
+            elif table_dim != current_dim:
+                st["status"] = "model_mismatch"
+                st["table_dimensions"] = table_dim
+                st["detail"] = f"向量表维度 {table_dim} 与当前嵌入维度 {current_dim} 不一致, 需重建(kos-semantic build)"
+            elif not embed_meta_matches():
+                st["status"] = "model_mismatch"
+                st["detail"] = "向量库元数据与物理表不一致, 需重建(kos-semantic build)"
+                try:
+                    metadata = json.loads(_embed_meta_path().read_text())
+                    expected_chunks = metadata.get("chunks")
+                    if expected_chunks is not None and int(expected_chunks) != count:
+                        st["detail"] = (
+                            f"向量元数据 chunks={expected_chunks} 与物理行数={count} 不一致, "
+                            "需重建(kos-semantic build)"
+                        )
+                except Exception:
+                    pass
             return st
         return {"status": "not_built", "documents": 0}
     except ImportError:

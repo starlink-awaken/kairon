@@ -2,19 +2,24 @@
 # mock-heavy test: monkeypatch + dynamic attributes.
 # pyright: reportAttributeAccessIssue=false
 
+import kronos.dispatcher as dispatcher
 from kronos.dispatcher import vault_write, wps_blockquote, wps_heading, wps_highlight, wps_key_points, wps_summary_note
 
 
 class TestVaultWrite:
-    def test_vault_write(self):
+    def test_vault_write(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(dispatcher, "VAULT_BASE", tmp_path)
         result = vault_write("文章", "test-title", "# Test Body")
         assert result["title"] == "test-title"
         assert result["size"] > 0
         assert "path" in result
+        assert (tmp_path / result["path"]).read_text(encoding="utf-8") == "# Test Body"
 
-    def test_vault_write_empty(self):
+    def test_vault_write_empty(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(dispatcher, "VAULT_BASE", tmp_path)
         result = vault_write("", "", "")
         assert result["title"] is not None
+        assert (tmp_path / result["path"]).exists()
 
 
 class TestWpsHelpers:

@@ -154,6 +154,7 @@ class SearchCache:
         query: str,
         mode: str = "hybrid",
         limit: int = 10,
+        variant: str | None = None,
     ) -> dict[str, Any] | None:
         """获取缓存结果。
 
@@ -162,7 +163,7 @@ class SearchCache:
         Returns:
             缓存命中返回结果，否则返回 None。
         """
-        cache_key = self._make_key(query, mode, limit)
+        cache_key = self._make_key(query, mode, limit, variant)
 
         # L1: 内存缓存
         result = self.l1.get(cache_key)
@@ -202,9 +203,10 @@ class SearchCache:
         results: list[dict],
         limit: int = 10,
         metadata: dict | None = None,
+        variant: str | None = None,
     ) -> None:
         """设置缓存。"""
-        cache_key = self._make_key(query, mode, limit)
+        cache_key = self._make_key(query, mode, limit, variant)
 
         entry = {
             "query": query,
@@ -276,9 +278,15 @@ class SearchCache:
 
         return result
 
-    def invalidate(self, query: str, mode: str = "hybrid", limit: int = 10) -> None:
+    def invalidate(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        limit: int = 10,
+        variant: str | None = None,
+    ) -> None:
         """使特定查询的缓存失效。"""
-        cache_key = self._make_key(query, mode, limit)
+        cache_key = self._make_key(query, mode, limit, variant)
         self.l1.invalidate(cache_key)
         self._l2_delete(cache_key)
 
@@ -393,9 +401,11 @@ class SearchCache:
     # ── 辅助方法 ────────────────────────────────────────────
 
     @staticmethod
-    def _make_key(query: str, mode: str, limit: int) -> str:
+    def _make_key(query: str, mode: str, limit: int, variant: str | None = None) -> str:
         """生成缓存 key。"""
         raw = f"{query.lower().strip()}:{mode}:{limit}"
+        if variant:
+            raw += f":{variant}"
         return hashlib.md5(raw.encode()).hexdigest()
 
 

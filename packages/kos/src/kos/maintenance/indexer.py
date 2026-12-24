@@ -338,11 +338,14 @@ class IncrementalIndexer:
         Args:
             full: True=回灌全量 (LIMIT 5000, 忽略时间窗口, 历史文档回灌);
                   False=最近1小时增量 (默认).
+
+        增量更新必须同时满足模型、物理维度和覆盖元数据一致。对已更新文档先删旧向量
+        再写新向量，避免同一文档的旧 chunk 长期累积。
         """
         stats = {"embedded": 0, "errors": 0}
 
         try:
-            from kos.semantic import _embed_texts
+            from kos.semantic import _embed_texts, _write_embed_meta, embed_meta_matches
 
             # 获取需要向量化的文档 (full=回灌全量; 默认=最近增量)
             if full:
@@ -360,17 +363,33 @@ class IncrementalIndexer:
             if not docs:
                 return stats
 
+            lancedb_dir = Path(self.db_path).parent / "vectors"
+            import lancedb
+
+            db = lancedb.connect(str(lancedb_dir))
+            try:
+                existing_table = db.open_table("kos_documents")
+            except Exception:
+                existing_table = None
+
+            if existing_table is not None and not embed_meta_matches():
+                raise ValueError(
+                    "embedding metadata or vector dimension mismatch; rebuild required before incremental embedding"
+                )
+
             all_texts = []
             all_doc_ids = []
+            all_chunk_indices = []
 
             for d in docs:
                 text = f"{d['title'] or ''}\n{d['body'] or ''}"
                 chunks = _chunk_text(text)
                 if not chunks:
                     chunks = [d["title"] or ""]
-                for chunk in chunks:
+                for chunk_idx, chunk in enumerate(chunks):
                     all_texts.append(chunk[:2000])
                     all_doc_ids.append(d["doc_id"])
+                    all_chunk_indices.append(chunk_idx)
 
             if not all_texts:
                 return stats
@@ -378,38 +397,55 @@ class IncrementalIndexer:
             # 本地嵌入
             embeddings = _embed_texts(all_texts, task="document")
 
+            # The embedding gateway may return a short batch without raising.
+            # Never delete the old rows unless every requested chunk has a
+            # corresponding vector.  A partial response must fail closed so a
+            # transient gateway defect cannot turn an upsert into data loss.
+            if len(embeddings) != len(all_texts):
+                raise ValueError(
+                    f"embedding batch incomplete: expected={len(all_texts)} received={len(embeddings)}; "
+                    "refusing partial vector replacement"
+                )
+
             # 存储到 LanceDB
-            import lancedb
-
-            lancedb_dir = Path(self.db_path).parent / "vectors"
-            db = lancedb.connect(str(lancedb_dir))
-
             table_data = []
+            dimensions = set()
             for i, doc_id in enumerate(all_doc_ids):
                 if i < len(embeddings) and embeddings[i]:
+                    vector = embeddings[i]
+                    dimensions.add(len(vector))
                     table_data.append(
                         {
-                            "vector": embeddings[i],
+                            "vector": vector,
                             "doc_id": doc_id,
-                            "chunk_idx": i,
+                            "chunk_idx": all_chunk_indices[i],
                         }
                     )
 
-            # 写入 LanceDB. 用 try open/except create 替代 `"x" in db.list_tables()`
-            # 判断 — list_tables 返回 ListTablesResponse (非 list), `in` 判断失效
-            # (Pyright L334 警告, 致 "Table already exists" 错).
-            # J32 (2026-12-18): except 分支曾用 mode=overwrite — add 失败
-            # (如守护与手动进程并发) 时把 4.3 万 chunk 全表覆盖成本轮增量,
-            # 生产向量库被摧毁. overwrite 是自杀开关, 只允许"表确实不存在"
-            # 的初次创建; add 失败必须抛错保留原表现场.
-            if table_data:
-                try:
-                    tbl = db.open_table("kos_documents")
-                except Exception:
-                    tbl = db.create_table("kos_documents", table_data, mode="overwrite")
-                else:
-                    tbl.add(table_data)
+            if not table_data:
+                return stats
+            if len(dimensions) != 1:
+                raise ValueError(f"embedding batch has inconsistent dimensions: {sorted(dimensions)}")
 
+            actual_dim = next(iter(dimensions))
+            if existing_table is None:
+                db.create_table("kos_documents", table_data, mode="overwrite")
+            else:
+                existing_dim = getattr(existing_table.schema.field("vector").type, "list_size", None)
+                if existing_dim is not None and existing_dim != actual_dim:
+                    raise ValueError(
+                        f"vector dimension mismatch: existing={existing_dim}, incoming={actual_dim}; "
+                        "rebuild required before incremental embedding"
+                    )
+
+                affected_doc_ids = sorted({str(doc_id) for doc_id in all_doc_ids})
+                quoted_ids = ", ".join(f"'{doc_id}'" for doc_id in affected_doc_ids)
+                existing_table.delete(f"doc_id IN ({quoted_ids})")
+                existing_table.add(table_data)
+
+            # 增量写入后同步覆盖元数据，避免下一轮把正常增量误判为漂移。
+            table = db.open_table("kos_documents")
+            _write_embed_meta(table.count_rows())
             stats["embedded"] = len(table_data)
 
         except Exception as e:
