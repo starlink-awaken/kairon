@@ -2,7 +2,7 @@
 title: AGENTS
 type: doc
 status: active
-last-reviewed: 2026-09-18
+last-reviewed: 2026-12-23
 lifecycle: entry
 owner: governance-team
 ---
@@ -49,6 +49,7 @@ make lint
 - `包清单和数量以 https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml 与 pyproject.toml 为准。`
 - 修改单包优先 make test-diff，跨包契约变更再扩大测试。
 - 不要把派生日志或运行快照写进长期说明文档。
+- `uv.lock` 已入库作为 workspace 可复现解析基准（勿加入 `.gitignore`）；安全依赖升级用 `uv lock --upgrade-package <pkg>` 更新锁文件，再跑 `uv sync --frozen` 和相关测试验证。
 
 ## Verification
 
