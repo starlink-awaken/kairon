@@ -24,12 +24,13 @@ last-reviewed: 2026-09-18
 
 ## 依赖
 
-- 零运行时依赖（仅 stdlib）
+- 基础监控依赖 OpenTelemetry（见 `pyproject.toml`）。
+- 语义评估模块 `vibeops` 使用独立的 `evaluation` extra；仅在评估环境安装，基础监控和驾驶舱不应加载 DeepEval。
+- 开发依赖保留 DeepEval，以便单独运行现有 evaluator 测试。
 - Python >= 3.10
 
 ## 测试
 
 ```bash
 uv run --package kairon-observability pytest tests/ -v
-# 6 passed
 ```

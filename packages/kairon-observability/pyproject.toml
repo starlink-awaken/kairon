@@ -21,15 +21,19 @@ classifiers = [
 ]
 
 dependencies = [
-    "deepeval>=4.0.6",
     "opentelemetry-api>=1.42.1",
     "opentelemetry-exporter-otlp>=1.42.1",
     "opentelemetry-sdk>=1.42.1",
 ]
 
+[project.optional-dependencies]
+# Semantic judge is an opt-in evaluation workload, not a dashboard runtime dependency.
+evaluation = ["deepeval>=4.0.6"]
+
 [dependency-groups]
 dev = [
     "pytest>=9.0",
+    "deepeval>=4.0.6",  # Retain existing evaluator tests for package development.
 ]
 
 [tool.hatch.build.targets.wheel]
