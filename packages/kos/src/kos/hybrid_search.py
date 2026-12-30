@@ -95,6 +95,8 @@ class HybridSearchEngine:
         limit: int = 10,
         context: dict[str, Any] | None = None,
         use_cache: bool = True,
+        *,
+        zone: str | None = None,
     ) -> dict[str, Any]:
         """统一搜索入口。
 
@@ -104,6 +106,7 @@ class HybridSearchEngine:
             limit: 最大返回结果数。
             context: 上下文配置 {"mode": "concise|balanced|detailed", "persona": "...", "domain": "..."}
             use_cache: 是否使用缓存 (默认 True)。
+            zone: Optional explicit keyword retrieval scope (not authorization).
 
         Returns:
             搜索结果 dict，包含 results、query_plan、sources 等。
@@ -114,6 +117,8 @@ class HybridSearchEngine:
             return {"query": query, "results": [], "count": 0, "error": "empty query"}
 
         query = query.strip()
+        if zone is not None and (mode != "keyword" or not zone.strip()):
+            raise ValueError("zone scope requires nonblank keyword mode")
 
         # Semantic results depend on the active vector table and embedding
         # profile. Include that runtime state in the cache namespace so a
@@ -144,12 +149,19 @@ class HybridSearchEngine:
                 separators=(",", ":"),
             )
 
+        if zone is not None:
+            # Keep scoped keyword results separate from unscoped and other scopes.
+            cache_variant = json.dumps({"keyword_zone_v1": zone}, ensure_ascii=False, separators=(",", ":"))
+
         # 0. 查缓存
         if use_cache and self._cache is not False:
             cached = self.cache.get(  # type: ignore[reportOptionalMemberAccess]
                 query, mode, limit, variant=cache_variant
             )
-            if cached is not None:
+            if cached is not None and (zone is None or all(
+                isinstance(row, dict) and row.get("zone") == zone
+                for row in cached.get("results", [])
+            )):
                 governance_warnings = self._annotate_governance_warnings(
                     cached.get("results", [])
                 )
@@ -164,14 +176,24 @@ class HybridSearchEngine:
         # 1. 查询计划: 决定走哪些检索路径
         plan = self._plan_query(query, context)
         plan["mode"] = mode
+        if zone is not None:
+            plan["zone"] = zone
 
         # 2. 多路检索
         results: dict[str, list[dict]] = {}
 
         if mode == "keyword":
-            results["keyword"] = self._fts5_search(query, plan["keyword_limit"])
-            if plan["needs_graph"]:
-                results["graph"] = self._graph_search(query, plan["graph_limit"])
+            if zone is None:
+                results["keyword"] = self._fts5_search(query, plan["keyword_limit"])
+                if plan["needs_graph"]:
+                    results["graph"] = self._graph_search(query, plan["graph_limit"])
+            else:
+                results["keyword"] = self._fts5_search(query, plan["keyword_limit"], zone=zone)
+                if plan["needs_graph"]:
+                    results["graph"] = self._graph_search(query, plan["graph_limit"], zone=zone)
+                # Defense in depth before fusion, never substitute this for SQL scoping.
+                results = {key: [row for row in rows if row.get("zone") == zone]
+                           for key, rows in results.items()}
         elif mode == "semantic":
             results["semantic"] = self._vector_search(query, plan["semantic_limit"])
         elif mode == "graph":
@@ -269,11 +291,13 @@ class HybridSearchEngine:
 
     # ── FTS5 关键词检索 ─────────────────────────────────────
 
-    def _fts5_search(self, query: str, limit: int) -> list[dict]:
+    def _fts5_search(self, query: str, limit: int, *, zone: str | None = None) -> list[dict]:
         """FTS5 全文检索，含提升排序。"""
         try:
             # jieba 分词处理中文查询
             match_query = self._prepare_fts_query(query)
+            zone_predicate = "AND d.zone = ?" if zone is not None else ""
+            parameters = (match_query, zone, limit) if zone is not None else (match_query, limit)
 
             rows = self.conn.execute(
                 f"""
@@ -307,7 +331,7 @@ class HybridSearchEngine:
                                 THEN 1.5 ELSE 0.0 END AS genesis_boost
                     FROM documents_fts f
                     JOIN documents d ON f.doc_id = d.doc_id
-                    WHERE documents_fts MATCH ?
+                    WHERE documents_fts MATCH ? {zone_predicate}
                 )
                 SELECT doc_id, title, kind, zone, status, canonical_path,
                        trust_level, updated_at, snippet, metadata_json
@@ -317,7 +341,7 @@ class HybridSearchEngine:
                          updated_at DESC
                 LIMIT ?
                 """,
-                (match_query, limit),
+                parameters,
             ).fetchall()
 
             return [
@@ -409,7 +433,7 @@ class HybridSearchEngine:
 
     # ── 图谱遍历检索 ───────────────────────────────────────
 
-    def _graph_search(self, query: str, limit: int) -> list[dict]:
+    def _graph_search(self, query: str, limit: int, *, zone: str | None = None) -> list[dict]:
         """基于实体关系的图谱遍历检索。"""
         try:
             # 1. 找到查询匹配的实体。
@@ -417,15 +441,25 @@ class HybridSearchEngine:
             # (短 label 极易成为任意 query 的子串 — 2026-12-16 实测单字数字
             # label「6」「2」蹭进「车辆保险」query 的 gra 臂 top5)。
             # 长度门槛 + 按 label 长度降序: 更长的 label 更具体, 优先遍历。
+            entity_scope = (
+                "AND EXISTS (SELECT 1 FROM kos_entity_docs scoped_ed "
+                "JOIN documents scoped_d ON scoped_ed.doc_id = scoped_d.doc_id "
+                "WHERE scoped_ed.entity_id = kos_entities.entity_id AND scoped_d.zone = ?)"
+                if zone is not None else ""
+            )
+            entity_params: tuple[str, ...] = (f"%{query}%", f"%{query}%", query)
+            if zone is not None:
+                entity_params += (zone,)
             entities = self.conn.execute(
-                """SELECT entity_id, label, entity_type,
+                f"""SELECT entity_id, label, entity_type,
                           CASE WHEN label LIKE ? THEN 1 ELSE 2 END AS match_tier
                    FROM kos_entities
                    WHERE (label LIKE ? OR ? LIKE '%' || label || '%')
                      AND length(label) >= 2
+                     {entity_scope}
                    ORDER BY match_tier, length(label) DESC
                    LIMIT 5""",
-                (f"%{query}%", f"%{query}%", query),
+                entity_params,
             ).fetchall()
 
             if not entities:
@@ -436,14 +470,16 @@ class HybridSearchEngine:
             seen_doc_ids: set[str] = set()
 
             for ent in entities:
+                doc_scope = "AND d.zone = ?" if zone is not None else ""
+                doc_params = (ent["entity_id"], zone) if zone is not None else (ent["entity_id"],)
                 doc_rows = self.conn.execute(
-                    """SELECT d.doc_id, d.title, d.zone, d.kind,
+                    f"""SELECT d.doc_id, d.title, d.zone, d.kind,
                               d.canonical_path, d.updated_at, ed.relevance
                        FROM kos_entity_docs ed
                        JOIN documents d ON ed.doc_id = d.doc_id
-                       WHERE ed.entity_id = ?
+                       WHERE ed.entity_id = ? {doc_scope}
                        ORDER BY ed.relevance DESC LIMIT 5""",
-                    (ent["entity_id"],),
+                    doc_params,
                 ).fetchall()
 
                 for r in doc_rows:
