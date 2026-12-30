@@ -136,10 +136,14 @@ async def api_search(
         from kos.hybrid_search import HybridSearchEngine
 
         engine = HybridSearchEngine()
-        result = engine.search(q, mode=mode, limit=limit)
+        if zone and mode == "keyword":
+            result = engine.search(q, mode=mode, limit=limit, zone=zone)
+        else:
+            result = engine.search(q, mode=mode, limit=limit)
         engine.close()
         if zone:
-            # 与页面同口径: 结果后过滤 (先取 limit 再滤, 召回可能少于 limit)
+            # Keyword mode has already scoped candidates before ranking/limit.
+            # Keep the final scope fence, and retain other modes' existing behavior.
             result["results"] = [r for r in result.get("results", []) if r.get("zone") == zone]
             result["count"] = len(result["results"])
         _meter("kos.search_knowledge", q, result)
