@@ -71,6 +71,10 @@ jobs:
         run: |
           KOS_HOME="${RUNNER_TEMP}/kos-scoped-keyword-test" PYTHONPATH=packages/kos/src uv run --no-project --with pytest --with fastapi --with httpx --with pyyaml --with jsonschema pytest \
             packages/kos/tests/test_scoped_keyword_search.py -q
+      - name: KOS keyword HTTP availability regression
+        run: |
+          KOS_HOME="${RUNNER_TEMP}/kos-keyword-availability-test" PYTHONPATH=packages/kos/src uv run --no-project --with pytest --with fastapi --with httpx --with pyyaml --with jsonschema pytest \
+            packages/kos/tests/test_keyword_http_availability.py -q
       - name: Coverage report (informational, no fail_under gate)
         # pyproject.toml declares fail_under=70 but actual ~19% (post-2026-07-26 4 PR
         # cleanup of 70 0-ref modules). Coverage reporting is informational until

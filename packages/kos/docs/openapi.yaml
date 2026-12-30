@@ -62,6 +62,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DetailString"
+        "503":
+          description: 显式关键词检索索引不可用（不等同于健康索引的空结果）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "500":
           description: 检索引擎内部异常
           content:

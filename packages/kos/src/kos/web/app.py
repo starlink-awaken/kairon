@@ -106,16 +106,17 @@ async def api_search(
     limit: int = 10,
     zone: str = "",
 ):
+    from fastapi import HTTPException
+
     q = q or query
     if not q:
-        from fastapi import HTTPException
-
         raise HTTPException(status_code=422, detail=_vdetail("q or query is required"))
     if len(q) > 200:
         from fastapi import HTTPException
 
         raise HTTPException(status_code=422, detail=_vdetail("q too long: max 200 chars"))
-    if zone:
+    if zone and mode != "keyword":
+        # Preserve the legacy validation path for non-keyword modes.
         # 未知域直接 422 (页面侧已有琥珀提示, API 侧显式报错)
         try:
             conn = _db_conn()
@@ -136,11 +137,22 @@ async def api_search(
         from kos.hybrid_search import HybridSearchEngine
 
         engine = HybridSearchEngine()
-        if zone and mode == "keyword":
-            result = engine.search(q, mode=mode, limit=limit, zone=zone)
-        else:
-            result = engine.search(q, mode=mode, limit=limit)
-        engine.close()
+        try:
+            if mode == "keyword":
+                if zone:
+                    # Validate scope using the ready index, without opening a
+                    # missing database or translating an index failure to empty.
+                    engine.require_keyword_index_ready()
+                    known = {r[0] for r in engine.conn.execute("SELECT DISTINCT zone FROM documents").fetchall()}
+                    if known and zone not in known:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=_vdetail(f"unknown zone: {zone}; valid: {sorted(known)}", param="zone"))
+                result = engine.search(q, mode=mode, limit=limit, zone=zone or None, strict_keyword=True)
+            else:
+                result = engine.search(q, mode=mode, limit=limit)
+        finally:
+            engine.close()
         if zone:
             # Keyword mode has already scoped candidates before ranking/limit.
             # Keep the final scope fence, and retain other modes' existing behavior.
@@ -153,6 +165,12 @@ async def api_search(
         except Exception:
             pass
         return JSONResponse(content=result)
+    except HTTPException:
+        raise
+    except sqlite3.Error as e:
+        if mode == "keyword":
+            return JSONResponse(content={"error": "keyword index unavailable"}, status_code=503)
+        return JSONResponse(content={"error": str(e)}, status_code=500)
     except Exception as e:
         return JSONResponse(content={"error": str(e)}, status_code=500)
 
