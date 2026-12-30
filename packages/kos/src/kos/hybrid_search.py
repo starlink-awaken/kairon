@@ -86,6 +86,14 @@ class HybridSearchEngine:
             self._conn = get_connection(self.db_path)
         return self._conn
 
+    def require_keyword_index_ready(self) -> None:
+        """Fail closed for explicit keyword HTTP retrieval, including cache hits."""
+        from kos.monitoring import verify_keyword_index_schema
+
+        if not Path(str(self.db_path)).is_file():
+            raise sqlite3.OperationalError("keyword index not initialized")
+        verify_keyword_index_schema(self.conn)
+
     # ── 搜索入口 ────────────────────────────────────────────
 
     def search(
@@ -97,6 +105,7 @@ class HybridSearchEngine:
         use_cache: bool = True,
         *,
         zone: str | None = None,
+        strict_keyword: bool = False,
     ) -> dict[str, Any]:
         """统一搜索入口。
 
@@ -107,6 +116,7 @@ class HybridSearchEngine:
             context: 上下文配置 {"mode": "concise|balanced|detailed", "persona": "...", "domain": "..."}
             use_cache: 是否使用缓存 (默认 True)。
             zone: Optional explicit keyword retrieval scope (not authorization).
+            strict_keyword: Require shallow index readiness and propagate SQLite FTS failures.
 
         Returns:
             搜索结果 dict，包含 results、query_plan、sources 等。
@@ -119,6 +129,11 @@ class HybridSearchEngine:
         query = query.strip()
         if zone is not None and (mode != "keyword" or not zone.strip()):
             raise ValueError("zone scope requires nonblank keyword mode")
+
+        if strict_keyword:
+            if mode != "keyword":
+                raise ValueError("strict keyword readiness requires keyword mode")
+            self.require_keyword_index_ready()
 
         # Semantic results depend on the active vector table and embedding
         # profile. Include that runtime state in the cache namespace so a
@@ -184,11 +199,17 @@ class HybridSearchEngine:
 
         if mode == "keyword":
             if zone is None:
-                results["keyword"] = self._fts5_search(query, plan["keyword_limit"])
+                if strict_keyword:
+                    results["keyword"] = self._fts5_search(query, plan["keyword_limit"], strict=True)
+                else:
+                    results["keyword"] = self._fts5_search(query, plan["keyword_limit"])
                 if plan["needs_graph"]:
                     results["graph"] = self._graph_search(query, plan["graph_limit"])
             else:
-                results["keyword"] = self._fts5_search(query, plan["keyword_limit"], zone=zone)
+                if strict_keyword:
+                    results["keyword"] = self._fts5_search(query, plan["keyword_limit"], zone=zone, strict=True)
+                else:
+                    results["keyword"] = self._fts5_search(query, plan["keyword_limit"], zone=zone)
                 if plan["needs_graph"]:
                     results["graph"] = self._graph_search(query, plan["graph_limit"], zone=zone)
                 # Defense in depth before fusion, never substitute this for SQL scoping.
@@ -291,7 +312,7 @@ class HybridSearchEngine:
 
     # ── FTS5 关键词检索 ─────────────────────────────────────
 
-    def _fts5_search(self, query: str, limit: int, *, zone: str | None = None) -> list[dict]:
+    def _fts5_search(self, query: str, limit: int, *, zone: str | None = None, strict: bool = False) -> list[dict]:
         """FTS5 全文检索，含提升排序。"""
         try:
             # jieba 分词处理中文查询
@@ -358,6 +379,8 @@ class HybridSearchEngine:
                 for r in rows
             ]
         except sqlite3.OperationalError:
+            if strict:
+                raise
             return []
 
     def _prepare_fts_query(self, query: str) -> str:

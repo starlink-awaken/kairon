@@ -19,6 +19,23 @@ from kos.config import get_artifact_path
 from kos.tokenize import fts_query  # 全文检索式统一分词
 
 
+def verify_keyword_index_schema(conn: sqlite3.Connection) -> None:
+    """Prepare the keyword retrieval schema without scanning or counting documents.
+
+    SQLite errors intentionally propagate to the caller. This is a shallow
+    structural probe, not a guarantee of deep index integrity.
+    """
+    conn.execute(
+        """SELECT d.doc_id, d.title, d.kind, d.zone, d.status,
+                  d.canonical_path, d.trust_level, d.updated_at,
+                  d.metadata_json, d.body, f.rank,
+                  (SELECT 1 FROM kos_entity_docs ed WHERE ed.doc_id = d.doc_id)
+           FROM documents_fts f JOIN documents d ON f.doc_id = d.doc_id
+           WHERE documents_fts MATCH ? LIMIT 0""",
+        ("kos-health-probe",),
+    )
+
+
 class KosMonitor:
     """KOS system monitoring and health checks."""
 
@@ -78,15 +95,7 @@ class KosMonitor:
         # A shallow readiness probe must prepare the same required index tables
         # as keyword retrieval. LIMIT 0 does not scan the document/FTS corpus.
         try:
-            conn.execute(
-                """SELECT d.doc_id, d.title, d.kind, d.zone, d.status,
-                          d.canonical_path, d.trust_level, d.updated_at,
-                          d.metadata_json, d.body, f.rank,
-                          (SELECT 1 FROM kos_entity_docs ed WHERE ed.doc_id = d.doc_id)
-                   FROM documents_fts f JOIN documents d ON f.doc_id = d.doc_id
-                   WHERE documents_fts MATCH ? LIMIT 0""",
-                ("kos-health-probe",),
-            )
+            verify_keyword_index_schema(conn)
             result["checks"]["index_schema"] = {"status": "pass"}
         except sqlite3.Error as e:
             result["checks"]["index_schema"] = {"status": "error", "detail": str(e)}
