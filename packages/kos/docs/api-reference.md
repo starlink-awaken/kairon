@@ -1,14 +1,14 @@
 # KOS Web API Reference
 
 > 依据源码 `src/kos/web/app.py` 实读提取 + 本地服务实测（2026-12-14，`http://127.0.0.1:8766`，
-> 实测时服务状态 healthy，document_count=30819）。所有响应示例均为 curl 实测原文，未虚构任何字段。
+> 实测时服务状态 healthy，document_count=30819）。原始响应示例来自当日 curl 实测。T401 于 2026-12-30 复核了健康契约并使用隔离合成数据，以下健康示例为新契约示意，不代表生产库。
 
 ## 服务信息
 
 | 项 | 值 |
 |---|---|
 | Base URL | `http://127.0.0.1:8766` |
-| 启动命令 | `kos web` |
+| 启动命令（已安装 KOS Web 依赖的 Python） | `python -m uvicorn kos.web.app:app --host 127.0.0.1 --port 8766` |
 | 架构 | FastAPI + uvicorn（`app.py` 为 FastAPI 应用；`fastapi` 为可选导入，源码含无框架降级分支，但当前运行实例为 FastAPI——实测 422/404/405 响应均为 FastAPI 默认格式） |
 | API 前缀 | `/api/v1/`（7 个端点）+ 遗留 `/api/search`、`/health` 与 webhook `/api/collab/callback` |
 | 路由总数 | 18（JSON API 10 + HTML 页面 8），与 `app.py` 中路由装饰器数一致 |
@@ -16,7 +16,7 @@
 ## 通用约定
 
 - 所有 API 响应为 JSON（UTF-8）；HTML 页面路由返回 `text/html`。
-- 错误响应存在**两种格式**（详见末尾审计章节）：
+- 通用错误响应存在以下格式（详见末尾审计章节）；就绪性端点 503 保留类型化健康信封：
   - 手写错误：`{"error": "<消息>"}` 或 `{"detail": "<字符串>"}`
   - FastAPI 框架校验错误：`{"detail": [{"type": "...", "loc": [...], "msg": "..."}]}`
 - 计量：每次 `/api/v1/` 检索类调用会向 `usage.db` 落一条用量记录（失败静默，不影响响应）。
@@ -222,32 +222,55 @@ curl --noproxy '*' "http://127.0.0.1:8766/api/v1/stats"
 
 ### 6. GET /api/v1/health — 知识库健康检查
 
-深层健康（走 `KosMonitor().index_health()`，全量检查由维护窗口的 `kos monitor` 执行）。
+浅层关键词索引就绪性（走 `KosMonitor().index_health()`）。
+它检查数据库活性、必需检索索引结构及文档数，不运行完整性全库扫描，
+不证明向量服务、检索质量或生产部署已就绪；深层检查仍由维护窗口的 `kos monitor` 执行。
+`/health` 仅为 Web/SQLite 活性探针，不能替代本端点。
 
 **查询参数**：无。
 
-**响应 200**
+**响应 200**（已就绪；合成空索引示意）
 
 ```json
 {
+  "service": "kos",
+  "api_version": "v1",
+  "version": "2.0",
   "status": "healthy",
+  "ready": true,
+  "data_state": "empty",
   "checks": {
     "integrity": {"status": "pass", "detail": "alive (full check via `kos monitor` in maintenance window)"},
-    "document_count": {"status": "pass", "count": 30819}
+    "document_count": {"status": "warn", "count": 0},
+    "index_schema": {"status": "pass"}
   },
-  "timestamp": "2026-12-14T11:37:32.448443"
+  "timestamp": "2026-12-30T00:00:00"
 }
 ```
 
-**错误**
+有数据时 `data_state=populated`；有效空索引 `ready=true, data_state=empty`，
+并不表示已有可检索文档。
 
-| 状态码 | 触发条件 | 响应体 |
-|---|---|---|
-| 500 | 内部异常 | `{"error": "<异常消息>"}` |
+**响应 503**：索引缺失、结构异常或检查失败。保持服务身份及 `ready=false`、
+`data_state=unavailable`，诊断项可能为空（例如连接本身失败）。消费者不得将连通性、
+通用 `version` 字段或遗留 API 的 HTTP 200 当成 KOS v1 就绪。
+
+```json
+{
+  "service": "kos",
+  "api_version": "v1",
+  "version": "2.0",
+  "status": "error",
+  "ready": false,
+  "data_state": "unavailable",
+  "checks": {}
+}
+```
 
 ```bash
-curl --noproxy '*' "http://127.0.0.1:8766/api/v1/health"
+curl --noproxy '*' --fail-with-body "http://127.0.0.1:8766/api/v1/health"
 ```
+
 
 ### 7. GET /api/v1/clusters — 检索结果聚类
 
@@ -401,7 +424,7 @@ curl --noproxy '*' "http://127.0.0.1:8766/api/v1/clusters?q=知识&limit=5"
 2. **`/api/collab/callback` 坏 JSON 返回 500**：客户端错误（非法 JSON）按语义应为 400/422，实测返回 500 且响应体为 `{"status":"error","detail":...}`——与同端点 400 路径的 `{"error":"missing agentmesh_task_id"}` 是**两套不同的错误信封**。
 3. **`/entity/{id}` 对不存在实体返回 200 空卡片**，而 `/doc/{id}` 对不存在文档返回 404——同类"资源不存在"行为不一致。
 4. **`POST /api/v1/verify` 空 claim（`{}`）返回 200**：不校验空串，静默返回 0 证据；`suggest` 空 prefix 同样 200。语义可疑但无害，至少应在文档中明示。
-5. **双健康端点、双 schema**：`/api/v1/health`（`{"status":"healthy","checks":...,"timestamp"}`）与 `/health`（`{"status":"ok","workspace":...,"database":...}`）字段完全不同，集成方需要清楚选哪个。
+5. **双健康端点、双 schema**：集成方使用 `/api/v1/health` 的类型化 200/503 就绪性（service / api_version / ready / data_state）；`/health` 仅为 Web/SQLite 活性，不证明索引可用。
 6. **错误信封键名混用**（跨端点盘点）：500 统一用 `{"error": ...}`；stats 503 用 `{"status":"unavailable",...}`；collab 500 用 `{"status":"error","detail":...}`；框架 422/404/405 用 `{"detail": ...}`。四种风格并存。
 
 ---

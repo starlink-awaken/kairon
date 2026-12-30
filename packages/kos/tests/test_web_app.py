@@ -307,6 +307,39 @@ def test_health_v1_empty_populated_and_missing_fts(monkeypatch, tmp_path: Path):
         conn.close()
 
 
+def test_health_v1_published_openapi_validates_real_responses(monkeypatch, tmp_path: Path):
+    import yaml
+    from jsonschema import Draft202012Validator
+    from kos.indexer import KosIndexer
+
+    spec = yaml.safe_load((Path(__file__).resolve().parents[1] / "docs/openapi.yaml").read_text())
+    responses = spec["paths"]["/api/v1/health"]["get"]["responses"]
+    assert set(responses) == {"200", "503"}
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    client = TestClient(web_app.app)
+
+    def validate(response, code):
+        assert response.status_code == code
+        schema = responses[str(code)]["content"]["application/json"]["schema"]
+        validator = Draft202012Validator({"$schema": "https://json-schema.org/draft/2020-12/schema",
+                                         "$ref": schema["$ref"], "components": spec["components"]})
+        validator.validate(response.json())
+
+    validate(client.get("/api/v1/health"), 503)
+    indexer = KosIndexer()
+    conn = indexer._connect()
+    try:
+        indexer._init_schema(conn)
+        validate(client.get("/api/v1/health"), 200)
+        conn.execute("INSERT INTO documents(doc_id, title, zone) VALUES ('synthetic', 'Synthetic', 'test')")
+        conn.commit()
+        validate(client.get("/api/v1/health"), 200)
+    finally:
+        conn.close()
+    with patch("kos.monitoring.KosMonitor.index_health", side_effect=OSError("synthetic error")):
+        validate(client.get("/api/v1/health"), 503)
+
+
 # ── / (HTML root) ────────────────────────────────────────────
 
 
