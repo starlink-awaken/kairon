@@ -1,6 +1,13 @@
 import os
 
-from deepeval.models.base_model import DeepEvalBaseLLM
+try:
+    from deepeval.models.base_model import DeepEvalBaseLLM
+except ModuleNotFoundError as exc:
+    if exc.name != "deepeval":
+        raise
+    raise ImportError(
+        "VibeOps evaluation requires kairon-observability[evaluation] in an evaluation environment"
+    ) from exc
 
 
 class AgoraGatewayLLM(DeepEvalBaseLLM):
