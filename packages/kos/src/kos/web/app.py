@@ -245,15 +245,34 @@ async def api_stats():
 
 @app.get("/api/v1/health")
 async def api_health():
-    """Check knowledge base health."""
+    """Typed shallow keyword-index readiness, not full retrieval quality."""
+    identity = {"service": "kos", "api_version": "v1", "version": app.version}
     try:
         from kos.monitoring import KosMonitor
 
-        monitor = KosMonitor()
-        result = monitor.index_health()
-        return JSONResponse(content=result)
-    except Exception as e:
-        return JSONResponse(content={"error": str(e)}, status_code=500)
+        result = KosMonitor().index_health()
+        checks = result.get("checks", {})
+        documents = checks.get("document_count", {})
+        count = documents.get("count")
+        ready = (
+            result.get("status") == "healthy"
+            and checks.get("integrity", {}).get("status") == "pass"
+            and checks.get("index_schema", {}).get("status") == "pass"
+            and documents.get("status") in {"pass", "warn"}
+            and type(count) is int and count >= 0
+        )
+        return JSONResponse(
+            content={**result, **identity, "ready": ready,
+                     "data_state": ("empty" if count == 0 else "populated") if ready else "unavailable"},
+            status_code=200 if ready else 503,
+        )
+    except Exception:
+        logger.exception("KOS readiness probe failed")
+        return JSONResponse(
+            content={**identity, "status": "error", "ready": False,
+                     "data_state": "unavailable", "checks": {}},
+            status_code=503,
+        )
 
 
 @app.get("/api/v1/clusters")

@@ -64,6 +64,7 @@ class KosMonitor:
             result["status"] = "error"
 
         # 2. Document count
+        doc_count = None
         try:
             doc_count = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
             result["checks"]["document_count"] = {
@@ -72,11 +73,29 @@ class KosMonitor:
             }
         except sqlite3.Error as e:
             result["checks"]["document_count"] = {"status": "error", "detail": str(e)}
+            result["status"] = "error"
+
+        # A shallow readiness probe must prepare the same required index tables
+        # as keyword retrieval. LIMIT 0 does not scan the document/FTS corpus.
+        try:
+            conn.execute(
+                """SELECT d.doc_id, d.title, d.kind, d.zone, d.status,
+                          d.canonical_path, d.trust_level, d.updated_at,
+                          d.metadata_json, d.body, f.rank,
+                          (SELECT 1 FROM kos_entity_docs ed WHERE ed.doc_id = d.doc_id)
+                   FROM documents_fts f JOIN documents d ON f.doc_id = d.doc_id
+                   WHERE documents_fts MATCH ? LIMIT 0""",
+                ("kos-health-probe",),
+            )
+            result["checks"]["index_schema"] = {"status": "pass"}
+        except sqlite3.Error as e:
+            result["checks"]["index_schema"] = {"status": "error", "detail": str(e)}
+            result["status"] = "error"
 
         # deep 检查: FTS 一致性/陈旧率/域覆盖/本体 —— 均为全表级查询,
         # 大库上秒级-分钟级, 不进 HTTP health 路径 (INC-20261213c);
         # 由 `kos monitor` CLI (deep=True) 在维护窗口调用.
-        if deep:
+        if deep and doc_count is not None:
             # 3. FTS table consistency
             try:
                 fts_count = conn.execute("SELECT COUNT(*) FROM documents_fts").fetchone()[0]
@@ -133,6 +152,8 @@ class KosMonitor:
 
         # F-08 (复核): close 移出 if deep — 浅模式每调也关连接, 不泄漏
         conn.close()
+        if any(check["status"] == "error" for check in result["checks"].values()):
+            result["status"] = "error"
         return result
 
     def search_quality(self) -> dict[str, Any]:
