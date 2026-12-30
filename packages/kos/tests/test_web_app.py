@@ -249,14 +249,62 @@ def test_health_v1_returns_monitor_data(monkeypatch, tmp_path: Path):
     client = TestClient(web_app.app)
 
     mock_monitor = MagicMock()
-    mock_monitor.index_health.return_value = {"status": "healthy", "index_size": 0}
+    mock_monitor.index_health.return_value = {
+        "status": "healthy",
+        "checks": {"integrity": {"status": "pass"}, "index_schema": {"status": "pass"},
+                   "document_count": {"status": "warn", "count": 0}},
+    }
 
     with patch.dict("sys.modules", {"kos.monitoring": MagicMock(KosMonitor=lambda: mock_monitor)}):
         response = client.get("/api/v1/health")
 
     assert response.status_code == 200
     payload = response.json()
-    assert "status" in payload
+    assert payload["service"] == "kos"
+    assert payload["api_version"] == "v1"
+    assert payload["ready"] is True
+    assert payload["data_state"] == "empty"
+
+
+def test_health_v1_missing_and_invalid_schema_is_unready(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    client = TestClient(web_app.app)
+    response = client.get("/api/v1/health")
+    assert response.status_code == 503
+    assert response.json()["service"] == "kos"
+    assert response.json()["ready"] is False
+    assert response.json()["checks"]["document_count"]["status"] == "error"
+    _init_db(tmp_path / "kos-index.sqlite")
+    response = client.get("/api/v1/health")
+    assert response.status_code == 503
+    assert response.json()["checks"]["index_schema"]["status"] == "error"
+
+
+def test_health_v1_empty_populated_and_missing_fts(monkeypatch, tmp_path: Path):
+    web_app = _load_web_app(monkeypatch, tmp_path)
+    from kos.indexer import KosIndexer
+
+    indexer = KosIndexer()
+    conn = indexer._connect()
+    try:
+        indexer._init_schema(conn)
+        client = TestClient(web_app.app)
+        response = client.get("/api/v1/health")
+        assert response.status_code == 200
+        assert response.json()["data_state"] == "empty"
+        conn.execute("INSERT INTO documents(doc_id, title, zone) VALUES ('synthetic', 'Synthetic', 'test')")
+        conn.commit()
+        response = client.get("/api/v1/health")
+        assert response.status_code == 200
+        assert response.json()["data_state"] == "populated"
+        assert response.json()["checks"]["document_count"]["count"] == 1
+        conn.execute("DROP TABLE documents_fts")
+        conn.commit()
+        response = client.get("/api/v1/health")
+        assert response.status_code == 503
+        assert response.json()["checks"]["index_schema"]["status"] == "error"
+    finally:
+        conn.close()
 
 
 # ── / (HTML root) ────────────────────────────────────────────
