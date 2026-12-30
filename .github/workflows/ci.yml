@@ -63,6 +63,10 @@ jobs:
           PYTHONPATH=packages/kos/src uv run --no-project --with pytest pytest \
             packages/kos/tests/test_kems_quality.py \
             packages/kos/tests/test_kems_ocr_quality_store.py -q
+      - name: KOS HTTP readiness and OpenAPI regression
+        run: |
+          PYTHONPATH=packages/kos/src uv run --no-project --with pytest --with fastapi --with httpx --with pyyaml --with jsonschema pytest \
+            packages/kos/tests/test_web_app.py -k health_v1 -q
       - name: Coverage report (informational, no fail_under gate)
         # pyproject.toml declares fail_under=70 but actual ~19% (post-2026-07-26 4 PR
         # cleanup of 70 0-ref modules). Coverage reporting is informational until

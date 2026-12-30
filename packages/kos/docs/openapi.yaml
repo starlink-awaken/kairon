@@ -2,9 +2,12 @@ openapi: 3.1.0
 info:
   title: KOS Knowledge Web API
   version: 2.0.0
-  summary: KOS 知识库 Web 服务 API（FastAPI，`kos web` 启动，端口 8766）
+  summary: KOS 知识库 Web 服务 API（FastAPI，本机回环 Uvicorn，端口 8766）
   description: |
-    依据 src/kos/web/app.py 实读提取 + 本地服务实测（2026-12-14）。
+    依据 src/kos/web/app.py 实读提取 + 2026-12-14 本地服务实测。
+    健康契约按 T401 2026-12-30 隔离联调更新；使用已安装 Web 依赖的 KOS Python：
+    python -m uvicorn kos.web.app:app --host 127.0.0.1 --port 8766
+    /api/v1/health 是浅层关键词索引就绪性，不证明完整检索质量或向量服务。
     覆盖全部 18 个路由：10 个 JSON API + 8 个 HTML 页面。
     错误响应存在两种信封：手写 `{"error": ...}` / `{"detail": "<string>"}`
     与 FastAPI 框架校验 `{"detail": [...]}`（见 docs/api-reference.md 审计章节）。
@@ -196,20 +199,21 @@ paths:
     get:
       tags: [knowledge]
       operationId: getHealthV1
-      summary: 知识库深层健康（KosMonitor.index_health）
+      summary: 关键词索引浅层就绪性（KosMonitor.index_health）
+      description: 仅检查索引结构和文档统计，不执行深层完整性检查。有效空索引可就绪；缺失或异常索引不可用。
       responses:
         "200":
-          description: 健康详情
+          description: 已就绪（空或有数据）
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthV1Response"
-        "500":
-          description: 内部异常
+        "503":
+          description: 索引未就绪或检查异常
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+                $ref: "#/components/schemas/HealthV1Unavailable"
 
   /api/v1/clusters:
     get:
@@ -542,11 +546,16 @@ components:
         error: {type: string}
         next_action: {type: string}
 
-    HealthV1Response:
+    HealthV1Base:
       type: object
-      required: [status, checks, timestamp]
+      required: [service, api_version, version, status, ready, data_state, checks]
       properties:
-        status: {type: string, const: healthy}
+        service: {type: string, const: kos}
+        api_version: {type: string, const: v1}
+        version: {type: string, minLength: 1}
+        status: {type: string}
+        ready: {type: boolean}
+        data_state: {type: string, enum: [empty, populated, unavailable]}
         checks:
           type: object
           properties:
@@ -559,8 +568,48 @@ components:
               type: object
               properties:
                 status: {type: string}
-                count: {type: integer}
+                count: {type: integer, minimum: 0}
+                detail: {type: string}
+            index_schema:
+              type: object
+              properties:
+                status: {type: string}
+                detail: {type: string}
         timestamp: {type: string}
+
+    HealthV1Response:
+      allOf:
+        - $ref: "#/components/schemas/HealthV1Base"
+        - type: object
+          required: [timestamp]
+          properties:
+            status: {const: healthy}
+            ready: {const: true}
+            data_state: {enum: [empty, populated]}
+            checks:
+              type: object
+              required: [integrity, document_count, index_schema]
+              properties:
+                integrity:
+                  required: [status]
+                  properties:
+                    status: {const: pass}
+                index_schema:
+                  required: [status]
+                  properties:
+                    status: {const: pass}
+                document_count:
+                  required: [status, count]
+                  properties:
+                    status: {enum: [pass, warn]}
+
+    HealthV1Unavailable:
+      allOf:
+        - $ref: "#/components/schemas/HealthV1Base"
+        - type: object
+          properties:
+            ready: {const: false}
+            data_state: {const: unavailable}
 
     HealthMinimalResponse:
       type: object
