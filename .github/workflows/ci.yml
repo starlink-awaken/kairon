@@ -75,6 +75,13 @@ jobs:
         run: |
           KOS_HOME="${RUNNER_TEMP}/kos-keyword-availability-test" PYTHONPATH=packages/kos/src uv run --no-project --with pytest --with fastapi --with httpx --with pyyaml --with jsonschema pytest \
             packages/kos/tests/test_keyword_http_availability.py -q
+      - name: KOS PDF extraction and targeted recovery regression
+        # Versions from uv.lock; this local-text fixture suite does not start OCR or models.
+        run: |
+          KOS_HOME="${RUNNER_TEMP}/kos-pdf-contract-test" PYTHONPATH=packages/kos/src uv run --no-project \
+            --with pytest==9.1.1 --with pymupdf==1.27.2.3 --with jieba==0.42.1 \
+            --with pyyaml==6.0.3 --with jsonschema==4.26.0 pytest \
+            --noconftest packages/kos/tests/test_pdf_extraction_contract.py -q
       - name: Coverage report (informational, no fail_under gate)
         # pyproject.toml declares fail_under=70 but actual ~19% (post-2026-07-26 4 PR
         # cleanup of 70 0-ref modules). Coverage reporting is informational until
