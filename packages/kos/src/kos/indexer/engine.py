@@ -27,7 +27,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
+
+from kos.indexer.pdf import extract_pdf, legacy_pdf_reason, preview_pdf_retry, retry_pdf
 
 from kos.config import get_vault_ops_dir  # type: ignore[[, unused-ignore]
 
@@ -469,27 +471,7 @@ class PdfHandler(FormatHandler):
     priority = 70
 
     def extract_text(self, p: Path) -> str:  # type: ignore[reportIncompatibleMethodOverride]
-        # Tier 1: MinerU (best quality, Markdown output)
-        try:
-            from magic_pdf.tools.common import do_parse  # type: ignore[import-untyped, import-not-found]
-
-            result = do_parse(str(p))
-            md = result.get("markdown", "") or result.get("content", "")
-            if md and len(md) > 50:
-                return cast("str", md[:8000])
-        except Exception:  # noqa: BLE001
-            pass
-
-        # Tier 2: PyMuPDF (fallback)
-        try:
-            import fitz  # type: ignore[import-untyped]
-
-            doc = fitz.open(str(p))
-            text = "\n".join(page.get_text() for page in doc)  # type: ignore[reportArgumentType]
-            doc.close()
-            return text[:8000]
-        except Exception:  # noqa: BLE001
-            return f"[pdf: {p.name}]"
+        return extract_pdf(p).require_text()
 
     def extract_metadata(self, p: Path) -> dict:  # type: ignore[reportIncompatibleMethodOverride]
         try:
@@ -588,13 +570,6 @@ def check_handler_deps() -> dict:  # type: ignore[type-arg]
         status["openpyxl"] = True
     except ImportError:
         status["openpyxl"] = False
-    # MinerU
-    try:
-        from magic_pdf.tools.common import do_parse  # type: ignore[reportMissingImports]
-
-        status["mineru"] = True
-    except ImportError:
-        status["mineru"] = False
     # jieba
     try:
         import jieba
@@ -617,7 +592,6 @@ def _print_dep_status(status: dict):  # type: ignore[no-untyped-def, type-arg]
                 "docx": "python-docx",
                 "pymupdf": "PyMuPDF",
                 "openpyxl": "openpyxl",
-                "mineru": "magic-pdf",
                 "jieba": "jieba",
             }.get(m, m)
             print(f"    → pip install {pkg} --break-system-packages", file=sys.stderr)
@@ -805,7 +779,13 @@ class KosIndexer:
             handler = get_handler(abs_path)
             fmt = abs_path.suffix.lower().lstrip(".")
 
-            if strategy == "filename_only":
+            if fmt == "pdf":
+                extraction = extract_pdf(abs_path, filename_only=strategy == "filename_only")
+                text = extraction.require_text()
+                if strategy != "filename_only" and (fhash == "ERROR" or self._compute_hash(abs_path) != fhash):
+                    raise ValueError("PDF fingerprint unavailable or changed during extraction")
+                meta = {"title": extraction.title, "extraction_status": extraction.status}
+            elif strategy == "filename_only":
                 text = f"[{fmt}: {abs_path.name}]"
                 meta = {"title": abs_path.name}
             else:
@@ -992,7 +972,7 @@ class KosIndexer:
             rows = conn.execute("SELECT canonical_path, sha256_hash FROM file_fingerprints").fetchall()
             fingerprints = {r["canonical_path"]: r["sha256_hash"] for r in rows}
 
-        stats = {"added": 0, "updated": 0, "skipped": 0, "removed": 0, "errors": 0}
+        stats = {"added": 0, "updated": 0, "skipped": 0, "removed": 0, "errors": 0, "legacy_pdf_review": 0}
         indexed_zones = []
 
         for zone_id, zone_config in self.manifest.get("zones", {}).items():
@@ -1004,12 +984,25 @@ class KosIndexer:
 
             # Scan files
             print(f"\n📂 {zone_id} — scanning files...", file=sys.stderr, flush=True)
-            file_list = list(self._iter_zone_files(zone_id, zone_config))
+            file_list = []
+            legacy_review = 0
+            for rel_path, abs_path in self._iter_zone_files(zone_id, zone_config):
+                if abs_path.suffix.lower() == ".pdf":
+                    canonical = f"kos::{zone_id}::{rel_path}"
+                    doc_id = hashlib.sha1(canonical.encode()).hexdigest()
+                    row = conn.execute(
+                        "SELECT body, metadata_json FROM documents WHERE doc_id=? AND zone=? AND canonical_path=?",
+                        (doc_id, zone_id, canonical),
+                    ).fetchone()
+                    if row and legacy_pdf_reason(row["body"], row["metadata_json"], abs_path.name):
+                        legacy_review += 1
+                        continue
+                file_list.append((rel_path, abs_path))
             total = len(file_list)
             print(f"   {total} files → processing with {jobs} workers", file=sys.stderr, flush=True)
 
             # Process files in parallel
-            zone_stats = {"added": 0, "updated": 0, "skipped": 0, "errors": 0, "removed": 0}
+            zone_stats = {"added": 0, "updated": 0, "skipped": legacy_review, "errors": 0, "removed": 0, "legacy_pdf_review": legacy_review}
             pending = []
             batch_size = 2000
 
@@ -1164,6 +1157,25 @@ def main() -> None:  # type: ignore[unknown]
                 jobs = int(sys.argv[i + 1])
             except ValueError:
                 pass
+
+    if cmd in ("pdf-preview", "pdf-retry"):
+        if not domain or "--path" not in sys.argv or sys.argv.index("--path") + 1 >= len(sys.argv):
+            raise SystemExit("pdf-preview/pdf-retry requires --domain ZONE --path RELATIVE_PDF")
+        relative_path = sys.argv[sys.argv.index("--path") + 1]
+        # Do not invoke the manifest auto-creation fallback during preview/retry.
+        kos_home = os.environ.get("KOS_HOME")
+        if not kos_home or not (Path(kos_home) / "manifest.json").is_file():
+            raise SystemExit("explicit KOS_HOME with existing manifest.json is required")
+        manifest = get_workspace_manifest()
+        database = Path(get_artifact_path("retrievalDatabase"))
+        if cmd == "pdf-preview":
+            result = preview_pdf_retry(database, domain, relative_path, manifest)
+        else:
+            if "--token" not in sys.argv or sys.argv.index("--token") + 1 >= len(sys.argv):
+                raise SystemExit("pdf-retry requires --token from the corresponding read-only preview")
+            result = retry_pdf(database, domain, relative_path, manifest, sys.argv[sys.argv.index("--token") + 1])
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
 
     indexer = KosIndexer()  # type: ignore[no-untyped-call]
 

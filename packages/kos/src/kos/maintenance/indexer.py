@@ -31,6 +31,7 @@ from typing import Any
 
 from kos.config import get_artifact_path
 from kos.db import get_connection
+from kos.indexer.pdf import extract_pdf, legacy_pdf_reason
 from kos.tokenize import fts_text
 from kos.semantic import _chunk_text
 
@@ -76,6 +77,7 @@ class IncrementalIndexer:
             "removed": 0,
             "unchanged": 0,
             "errors": 0,
+            "legacy_pdf_review": 0,
         }
 
         try:
@@ -134,7 +136,7 @@ class IncrementalIndexer:
 
     def _scan_zone(self, zone_id: str, zone_config: dict) -> dict[str, int]:
         """扫描单个域的文件变更。"""
-        stats = {"scanned": 0, "added": 0, "updated": 0, "removed": 0, "unchanged": 0, "errors": 0}
+        stats = {"scanned": 0, "added": 0, "updated": 0, "removed": 0, "unchanged": 0, "errors": 0, "legacy_pdf_review": 0}
 
         # 获取扫描根目录
         scan_roots = zone_config.get("path", "")
@@ -185,6 +187,24 @@ class IncrementalIndexer:
                 stats["scanned"] += 1
 
                 try:
+                    is_pdf = fpath.suffix.lower() == ".pdf"
+                    strategy = "full_text"
+                    if is_pdf:
+                        canonical = f"kos::{zone_id}::{rel_path}"
+                        doc_id = hashlib.sha1(canonical.encode()).hexdigest()
+                        row = self.conn.execute(
+                            "SELECT body, metadata_json FROM documents WHERE doc_id=? AND zone=? AND canonical_path=?",
+                            (doc_id, zone_id, canonical),
+                        ).fetchone()
+                        if row and legacy_pdf_reason(row["body"], row["metadata_json"], fpath.name):
+                            stats["legacy_pdf_review"] += 1
+                            stats["unchanged"] += 1
+                            continue
+                        from kos.config import get_workspace_manifest
+                        strategies = get_workspace_manifest().get("indexing", {}).get("indexingStrategies", {}).get(zone_id, {})
+                        strategy = next((v for k, v in strategies.items() if rel_path.startswith(k)), strategies.get("default", "full_text"))
+                        if strategy == "skip":
+                            continue
                     # 快速检查: mtime 是否晚于上次索引
                     fmtime = datetime.fromtimestamp(fpath.stat().st_mtime).strftime("%Y%m%d%H%M%S")
                     existing_fp = self.conn.execute(
@@ -194,24 +214,30 @@ class IncrementalIndexer:
                     # INC-20261222c: mtime 快速路径只对已入库且未标记消失的行生效。
                     # 首轮中断重跑时, 未入库文件 mtime 早于 zone 级 MAX(last_indexed) 会被永久跳过
                     # (实证: @管理域 07-存储 973 篇全漏); 标记消失后重现的文件即使旧 mtime 也必须走更新。
-                    if existing_fp and existing_fp["absent_since"] is None and fmtime <= last_index_ts:
+                    if not is_pdf and existing_fp and existing_fp["absent_since"] is None and fmtime <= last_index_ts:
                         # 文件未修改，跳过
                         stats["unchanged"] += 1
                         continue
 
                     # 计算文件指纹
-                    fhash = self._compute_hash(fpath)
+                    fhash = (f"{fmtime}_{fpath.stat().st_size}" if is_pdf and strategy == "filename_only" else self._compute_hash(fpath))
 
                     # 检查是否已索引
                     existing = existing_fp
 
                     if not existing:
                         # 新增文档
-                        self._index_document(fpath, zone_id, rel_path, fhash, fmtime)
+                        if is_pdf:
+                            self._index_document(fpath, zone_id, rel_path, fhash, fmtime, strategy=strategy)
+                        else:
+                            self._index_document(fpath, zone_id, rel_path, fhash, fmtime)
                         stats["added"] += 1
                     elif existing["sha256_hash"] != fhash or existing["absent_since"] is not None:
                         # 文档变更
-                        self._update_document(fpath, zone_id, rel_path, fhash, fmtime)
+                        if is_pdf:
+                            self._update_document(fpath, zone_id, rel_path, fhash, fmtime, strategy=strategy)
+                        else:
+                            self._update_document(fpath, zone_id, rel_path, fhash, fmtime)
                         stats["updated"] += 1
                     else:
                         stats["unchanged"] += 1
@@ -223,17 +249,25 @@ class IncrementalIndexer:
 
         return stats
 
-    def _index_document(self, fpath: Path, zone_id: str, rel_path: str, fhash: str, fmtime: str):
+    def _index_document(self, fpath: Path, zone_id: str, rel_path: str, fhash: str, fmtime: str, *, strategy: str = "full_text"):
         """索引新文档。"""
         canonical = f"kos::{zone_id}::{rel_path}"
         doc_id = hashlib.sha1(canonical.encode()).hexdigest()
 
         # 提取文本
-        text = self._extract_text(fpath)
-        if not text.strip():
-            return
-
-        title = self._extract_title(text, fpath.stem)
+        meta = {"source_path": str(fpath)}
+        if fpath.suffix.lower() == ".pdf":
+            extraction = extract_pdf(fpath, filename_only=strategy == "filename_only")
+            text = extraction.require_text()
+            if strategy != "filename_only" and (fhash == "ERROR" or self._compute_hash(fpath) != fhash):
+                raise ValueError("PDF fingerprint unavailable or changed during extraction")
+            title = extraction.title
+            meta["extraction_status"] = extraction.status
+        else:
+            text = self._extract_text(fpath)
+            if not text.strip():
+                return
+            title = self._extract_title(text, fpath.stem)
         body = text[:8000]
 
         # 插入 FTS5
@@ -258,7 +292,7 @@ class IncrementalIndexer:
                 canonical,
                 str(fpath),
                 "managed",
-                json.dumps({"source_path": str(fpath)}),
+                json.dumps(meta),
                 body,
                 len(body.encode("utf-8")),
                 fmtime,
@@ -276,17 +310,25 @@ class IncrementalIndexer:
         )
         self.conn.commit()
 
-    def _update_document(self, fpath: Path, zone_id: str, rel_path: str, fhash: str, fmtime: str):
+    def _update_document(self, fpath: Path, zone_id: str, rel_path: str, fhash: str, fmtime: str, *, strategy: str = "full_text"):
         """更新已索引文档。"""
         canonical = f"kos::{zone_id}::{rel_path}"
         doc_id = hashlib.sha1(canonical.encode()).hexdigest()
 
         # 提取文本
-        text = self._extract_text(fpath)
-        if not text.strip():
-            return
-
-        title = self._extract_title(text, fpath.stem)
+        meta = {"source_path": str(fpath)}
+        if fpath.suffix.lower() == ".pdf":
+            extraction = extract_pdf(fpath, filename_only=strategy == "filename_only")
+            text = extraction.require_text()
+            if strategy != "filename_only" and (fhash == "ERROR" or self._compute_hash(fpath) != fhash):
+                raise ValueError("PDF fingerprint unavailable or changed during extraction")
+            title = extraction.title
+            meta["extraction_status"] = extraction.status
+        else:
+            text = self._extract_text(fpath)
+            if not text.strip():
+                return
+            title = self._extract_title(text, fpath.stem)
         body = text[:8000]
 
         # 更新 FTS5
@@ -311,7 +353,7 @@ class IncrementalIndexer:
                 canonical,
                 str(fpath),
                 "managed",
-                json.dumps({"source_path": str(fpath)}),
+                json.dumps(meta),
                 body,
                 len(body.encode("utf-8")),
                 fmtime,
@@ -558,6 +600,8 @@ class IncrementalIndexer:
     @staticmethod
     def _extract_text(fpath: Path) -> str:
         """从文件提取文本。"""
+        if fpath.suffix.lower() == ".pdf":
+            return extract_pdf(fpath).require_text()
         try:
             if fpath.suffix.lower() in (".md", ".txt", ".markdown", ".mdx"):
                 return fpath.read_text(encoding="utf-8")[:8000]
